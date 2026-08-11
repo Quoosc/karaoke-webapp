@@ -1,0 +1,30 @@
+{
+  "name": "karaoke-webapp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Karaoke Webapp modular monorepo",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
+  "scripts": {
+    "dev": "dotenv -- corepack pnpm --filter './packages/*' build && dotenv -- corepack pnpm --parallel --filter './apps/*' dev",
+    "build": "corepack pnpm --recursive --if-present run build",
+    "lint": "corepack pnpm --recursive --if-present run lint",
+    "typecheck": "corepack pnpm --recursive --if-present run typecheck",
+    "test": "corepack pnpm --recursive --if-present run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:generate": "dotenv -- corepack pnpm --filter @karaoke/api db:generate",
+    "db:migrate:dev": "dotenv -- corepack pnpm --filter @karaoke/api db:migrate:dev",
+    "db:studio": "dotenv -- corepack pnpm --filter @karaoke/api db:studio",
+    "compose:up": "docker compose up -d postgres",
+    "compose:down": "docker compose down",
+    "compose:logs": "docker compose logs -f"
+  },
+  "devDependencies": {
+    "dotenv-cli": "11.0.0",
+    "prettier": "3.9.6",
+    "typescript": "6.0.3"
+  }
+}

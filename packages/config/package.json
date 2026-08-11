@@ -1,0 +1,29 @@
+{
+  "name": "@karaoke/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./eslint/base": "./eslint/base.mjs",
+    "./eslint/react": "./eslint/react.mjs",
+    "./eslint/next": "./eslint/next.mjs",
+    "./tsconfig/base.json": "./tsconfig/base.json",
+    "./tsconfig/node.json": "./tsconfig/node.json",
+    "./tsconfig/react.json": "./tsconfig/react.json"
+  },
+  "scripts": {
+    "build": "node --check eslint/base.mjs && node --check eslint/react.mjs && node --check eslint/next.mjs"
+  },
+  "dependencies": {
+    "@eslint/js": "9.39.5",
+    "eslint-config-next": "16.3.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.4",
+    "globals": "17.9.0",
+    "typescript-eslint": "8.67.0"
+  },
+  "peerDependencies": {
+    "eslint": ">=9.0.0 <10",
+    "typescript": ">=6.0.0 <6.1.0"
+  }
+}

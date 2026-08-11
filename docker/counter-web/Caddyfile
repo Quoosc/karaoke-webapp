@@ -1,0 +1,10 @@
+:80 {
+  root * /srv
+  encode zstd gzip
+
+  @health path /healthz
+  respond @health "ok" 200
+
+  try_files {path} /index.html
+  file_server
+}

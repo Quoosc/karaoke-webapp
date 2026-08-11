@@ -1,0 +1,25 @@
+:80 {
+	encode zstd gzip
+
+	@api host api.localhost
+	handle @api {
+		reverse_proxy api:3001
+	}
+
+	@counterApi {
+		host counter.localhost
+		path /api/*
+	}
+	handle @counterApi {
+		reverse_proxy api:3001
+	}
+
+	@counter host counter.localhost
+	handle @counter {
+		reverse_proxy counter-web:80
+	}
+
+	handle {
+		reverse_proxy public-web:3000
+	}
+}
