@@ -1,6 +1,16 @@
 :80 {
 	encode zstd gzip
 
+	@events {
+		host api.localhost counter.localhost
+		path /api/v1/events/stream
+	}
+	handle @events {
+		reverse_proxy api:3001 {
+			flush_interval -1
+		}
+	}
+
 	@api host api.localhost
 	handle @api {
 		reverse_proxy api:3001
