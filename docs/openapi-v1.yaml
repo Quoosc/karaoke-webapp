@@ -1,0 +1,3581 @@
+openapi: 3.1.0
+info:
+  title: Karaoke Webapp Internal API
+  version: 1.0.0-internal-draft
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  description: Phase 1 internal REST and SSE contract based on business specification v3.3 plus binding clarification
+    v3.3.1. Only authenticated OWNER/CASHIER operations are in scope. Public website, booking, OTP/CAPTCHA, public
+    lookup, and booking notifications are deferred until the internal system is complete. Every PostgreSQL bigint
+    and Prisma BigInt crosses the JSON boundary as a base-10 string; clients must not coerce these values to JavaScript
+    Number.
+servers:
+- url: /api/v1
+  description: Same-origin API through Caddy
+tags:
+- name: Auth
+  description: Authentication and current account session.
+- name: Users
+  description: Owner-managed cashier accounts.
+- name: Operations
+  description: Server-authoritative operational recovery state.
+- name: Shifts
+  description: Single open-shift lifecycle and cash reconciliation.
+- name: Rooms
+  description: Room configuration, map, cleaning, and maintenance.
+- name: Sessions
+  description: Room usage, products, transfer, merge, checkout, and payment.
+- name: Invoices
+  description: Immutable paid invoices and reprints.
+- name: Catalog
+  description: Products, categories, units, conversions, and prices.
+- name: Inventory
+  description: Stock balances and append-only movements.
+- name: Reports
+  description: Owner reporting grouped by business date.
+- name: Settings
+  description: Feature flags and special-day surcharge rules.
+- name: Events
+  description: Authenticated SSE and replay cursor.
+- name: Audit
+  description: Owner-visible append-only audit records.
+security:
+- sessionCookie: []
+paths:
+  /auth/login:
+    post:
+      tags:
+      - Auth
+      security: []
+      operationId: login
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Logged in; secure session cookie is set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/me:
+    get:
+      tags:
+      - Auth
+      operationId: getCurrentUser
+      summary: Get Current User
+      responses:
+        '200':
+          description: Current authenticated user and active shift summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/logout:
+    post:
+      tags:
+      - Auth
+      operationId: logout
+      summary: Logout
+      responses:
+        '204':
+          description: Session revoked.
+        '409':
+          description: A user cannot log out through the application while a shift remains open.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /auth/change-password:
+    post:
+      tags:
+      - Auth
+      operationId: changeOwnPassword
+      summary: Change own password
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - currentPassword
+              - newPassword
+              properties:
+                currentPassword:
+                  type: string
+                  minLength: 8
+                  maxLength: 1024
+                newPassword:
+                  type: string
+                  minLength: 12
+                  maxLength: 1024
+      responses:
+        '204':
+          description: Password changed and other auth sessions revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /users:
+    get:
+      tags:
+      - Users
+      operationId: listUsers
+      summary: List user accounts
+      x-roles:
+      - OWNER
+      responses:
+        '200':
+          description: Owner and cashier accounts; no credential material.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UserAccount'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /users/cashiers:
+    post:
+      tags:
+      - Users
+      operationId: createCashier
+      summary: Create cashier account
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCashierRequest'
+      responses:
+        '201':
+          description: Cashier account created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAccount'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /users/{userId}:
+    patch:
+      tags:
+      - Users
+      operationId: updateCashier
+      summary: Update or lock cashier account
+      x-roles:
+      - OWNER
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCashierRequest'
+      responses:
+        '200':
+          description: Cashier updated; locking revokes their auth sessions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAccount'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /users/{userId}/reset-password:
+    post:
+      tags:
+      - Users
+      operationId: resetCashierPassword
+      summary: Reset cashier password
+      x-roles:
+      - OWNER
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - newPassword
+              properties:
+                newPassword:
+                  type: string
+                  minLength: 12
+                  maxLength: 1024
+      responses:
+        '204':
+          description: Password reset and all cashier auth sessions revoked.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /operations/bootstrap:
+    get:
+      tags:
+      - Operations
+      operationId: getOperationsBootstrap
+      summary: Get Operations Bootstrap
+      description: Restores server-authoritative state after login, reload, or outage.
+      responses:
+        '200':
+          description: Current user, open shift, room map, and internal event cursor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationsBootstrap'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /shifts/current:
+    get:
+      tags:
+      - Shifts
+      operationId: getCurrentShift
+      summary: Get Current Shift
+      responses:
+        '200':
+          description: Open shift or null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    oneOf:
+                    - $ref: '#/components/schemas/Shift'
+                    - type: 'null'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /shifts:
+    get:
+      tags:
+      - Shifts
+      operationId: listShifts
+      summary: List Shifts
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/FromBusinessDate'
+      - $ref: '#/components/parameters/ToBusinessDate'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Cursor-paginated shifts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Shifts
+      operationId: openShift
+      summary: Open Shift
+      x-roles:
+      - OWNER
+      - CASHIER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenShiftRequest'
+      responses:
+        '201':
+          description: Shift opened; business date is derived by the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shift'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /shifts/current/preview-close:
+    post:
+      tags:
+      - Shifts
+      operationId: previewShiftClose
+      summary: Preview Shift Close
+      responses:
+        '200':
+          description: Current immutable-source totals; does not close the shift.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftClosePreview'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /shifts/current/opening-cash:
+    patch:
+      tags:
+      - Shifts
+      operationId: updateOpeningCash
+      summary: Update opening cash before first paid invoice
+      parameters:
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - openingCashVnd
+              properties:
+                openingCashVnd:
+                  $ref: '#/components/schemas/MoneyVnd'
+      responses:
+        '200':
+          description: Opening cash updated and audited.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shift'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /shifts/current/close:
+    post:
+      tags:
+      - Shifts
+      operationId: closeShift
+      summary: Close Shift
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseShiftRequest'
+      responses:
+        '200':
+          description: Closed shift with frozen reconciliation snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shift'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /shifts/{shiftId}:
+    get:
+      tags:
+      - Shifts
+      operationId: getShift
+      summary: Get Shift
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/ShiftId'
+      responses:
+        '200':
+          description: Shift and reconciliation snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shift'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /rooms/map:
+    get:
+      tags:
+      - Rooms
+      operationId: getRoomMap
+      summary: Get Room Map
+      parameters:
+      - name: includeInactive
+        in: query
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: Operational room cards calculated at server time.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - serverTime
+                - rooms
+                properties:
+                  serverTime:
+                    $ref: '#/components/schemas/Timestamp'
+                  rooms:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoomCard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /rooms:
+    get:
+      tags:
+      - Rooms
+      operationId: listRooms
+      summary: List Rooms
+      responses:
+        '200':
+          description: Rooms and configuration.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Rooms
+      operationId: createRoom
+      summary: Create Room
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertRoomRequest'
+      responses:
+        '201':
+          description: Room created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /rooms/{roomId}:
+    get:
+      tags:
+      - Rooms
+      operationId: getRoom
+      summary: Get Room
+      parameters:
+      - $ref: '#/components/parameters/RoomId'
+      responses:
+        '200':
+          description: Room configuration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - Rooms
+      operationId: updateRoom
+      summary: Update Room
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/RoomId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertRoomRequest'
+      responses:
+        '200':
+          description: Room updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /rooms/{roomId}/maintenance:
+    post:
+      tags:
+      - Rooms
+      operationId: setRoomMaintenance
+      summary: Set Room Maintenance
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/RoomId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - enabled
+              properties:
+                enabled:
+                  type: boolean
+                note:
+                  type:
+                  - string
+                  - 'null'
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Maintenance state changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+  /rooms/{roomId}/cleaning/complete:
+    post:
+      tags:
+      - Rooms
+      operationId: completeCleaning
+      summary: Complete Cleaning
+      parameters:
+      - $ref: '#/components/parameters/RoomId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Room is available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+  /sessions/open:
+    post:
+      tags:
+      - Sessions
+      operationId: openRoomSession
+      summary: Open Room Session
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenSessionRequest'
+      responses:
+        '201':
+          description: Room session opened atomically with defaults and stock allocations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /sessions/{sessionId}:
+    get:
+      tags:
+      - Sessions
+      operationId: getSession
+      summary: Get Session
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Server-authoritative session and entire billing group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /sessions/{sessionId}/items:
+    post:
+      tags:
+      - Sessions
+      operationId: addSessionItem
+      summary: Add Session Item
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddSessionItemRequest'
+      responses:
+        '200':
+          description: Item and stock allocation committed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /sessions/{sessionId}/items/{itemId}:
+    patch:
+      tags:
+      - Sessions
+      operationId: setSessionItemQuantity
+      summary: Set Session Item Quantity
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/ItemId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetItemQuantityRequest'
+      responses:
+        '200':
+          description: Quantity and inventory return/allocation committed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /sessions/{sessionId}/estimate:
+    post:
+      tags:
+      - Sessions
+      operationId: calculateEstimate
+      summary: Calculate Estimate
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Persisted estimate at current server time; no checkout or invoice is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillQuote'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /sessions/{sessionId}/checkout:
+    post:
+      tags:
+      - Sessions
+      operationId: startCheckout
+      summary: Start Checkout
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: First call freezes checkout time; repeated calls return the existing checkout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checkout'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /sessions/{sessionId}/time-adjustment:
+    post:
+      tags:
+      - Sessions
+      operationId: adjustSessionTime
+      summary: Adjust Session Time
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustTimeRequest'
+      responses:
+        '200':
+          description: Time adjusted within immutable 30-minute boundaries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checkout'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /sessions/{sessionId}/payment-method:
+    put:
+      tags:
+      - Sessions
+      operationId: selectPaymentMethod
+      summary: Select Payment Method
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - paymentMethod
+              properties:
+                paymentMethod:
+                  $ref: '#/components/schemas/PaymentMethod'
+      responses:
+        '200':
+          description: Draft choice stored on active session; no invoice created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checkout'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+  /sessions/{sessionId}/transfer:
+    post:
+      tags:
+      - Sessions
+      operationId: transferSession
+      summary: Transfer Session
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferSessionRequest'
+      responses:
+        '200':
+          description: Same session continued in the target room; source room entered CLEANING.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+      description: Moves an active group to another available room without ending or recreating the session. It
+        preserves check-in, shift, business date, items, and allocated stock; only the room usage segment and price
+        snapshot change. Rejected after checkout starts.
+  /sessions/{sessionId}/merge:
+    post:
+      tags:
+      - Sessions
+      operationId: mergeSessions
+      summary: Merge Sessions
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MergeSessionsRequest'
+      responses:
+        '200':
+          description: Source billing group merged into this target session atomically.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+      description: Merges the source billing group into the target for one final invoice. Rejected if checkout has
+        started for either group or their surcharge snapshots differ.
+  /sessions/{sessionId}/payment:
+    post:
+      tags:
+      - Sessions
+      operationId: confirmPayment
+      summary: Confirm Payment
+      description: 'Irreversible command. Recalculates from authoritative data and atomically
+
+        creates the PAID invoice, records SALE, completes the session group, and
+
+        moves the occupied room to CLEANING.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPaymentRequest'
+      responses:
+        '201':
+          description: Payment confirmed and immutable invoice created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /invoices:
+    get:
+      tags:
+      - Invoices
+      operationId: listInvoices
+      summary: List Invoices
+      parameters:
+      - $ref: '#/components/parameters/FromBusinessDate'
+      - $ref: '#/components/parameters/ToBusinessDate'
+      - name: paymentMethod
+        in: query
+        schema:
+          $ref: '#/components/schemas/PaymentMethod'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Cursor-paginated paid invoices.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoicePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /invoices/{invoiceId}:
+    get:
+      tags:
+      - Invoices
+      operationId: getInvoice
+      summary: Get Invoice
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Immutable invoice detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /invoices/{invoiceId}/print:
+    post:
+      tags:
+      - Invoices
+      operationId: recordInvoicePrint
+      summary: Record Invoice Print
+      parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Print job accepted/logged; invoice remains unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - printNumber
+                - isCopy
+                properties:
+                  printNumber:
+                    type: integer
+                    minimum: 1
+                  isCopy:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /categories:
+    get:
+      tags:
+      - Catalog
+      operationId: listCategories
+      summary: List Categories
+      responses:
+        '200':
+          description: Product categories.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProductCategory'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Catalog
+      operationId: createCategory
+      summary: Create Category
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertCategoryRequest'
+      responses:
+        '201':
+          description: Category created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductCategory'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /categories/{categoryId}:
+    patch:
+      tags:
+      - Catalog
+      operationId: updateCategory
+      summary: Update Category
+      x-roles:
+      - OWNER
+      parameters:
+      - name: categoryId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertCategoryRequest'
+      responses:
+        '200':
+          description: Category updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductCategory'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+  /units:
+    get:
+      tags:
+      - Catalog
+      operationId: listUnits
+      summary: List Units
+      responses:
+        '200':
+          description: Units.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Unit'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Catalog
+      operationId: createUnit
+      summary: Create Unit
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertUnitRequest'
+      responses:
+        '201':
+          description: Unit created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unit'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /products:
+    get:
+      tags:
+      - Catalog
+      operationId: listProducts
+      summary: List Products
+      parameters:
+      - name: query
+        in: query
+        schema:
+          type: string
+          maxLength: 120
+      - name: categoryId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: active
+        in: query
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Cursor-paginated catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Catalog
+      operationId: createProduct
+      summary: Create Product
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertProductRequest'
+      responses:
+        '201':
+          description: Product created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /products/{productId}:
+    get:
+      tags:
+      - Catalog
+      operationId: getProduct
+      summary: Get Product
+      parameters:
+      - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: Product.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - Catalog
+      operationId: updateProduct
+      summary: Update Product
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/ProductId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertProductRequest'
+      responses:
+        '200':
+          description: Product updated for future allocations; historical snapshots remain unchanged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /inventory/balances:
+    get:
+      tags:
+      - Inventory
+      operationId: listInventoryBalances
+      summary: List Inventory Balances
+      parameters:
+      - name: productId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: location
+        in: query
+        schema:
+          $ref: '#/components/schemas/InventoryLocation'
+      responses:
+        '200':
+          description: Main, room-allocated, and loose balances.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InventoryBalanceView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /inventory/purchases:
+    post:
+      tags:
+      - Inventory
+      operationId: recordPurchaseIn
+      summary: Record Purchase In
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseStockRequest'
+      responses:
+        '201':
+          description: Purchase-in movement recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryMovement'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /inventory/adjustments:
+    post:
+      tags:
+      - Inventory
+      operationId: adjustInventory
+      summary: Adjust Inventory
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryAdjustmentRequest'
+      responses:
+        '201':
+          description: Exceptional stock movement committed; no revenue created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryMovement'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /inventory/movements:
+    get:
+      tags:
+      - Inventory
+      operationId: listInventoryMovements
+      summary: List Inventory Movements
+      x-roles:
+      - OWNER
+      parameters:
+      - name: productId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: movementType
+        in: query
+        schema:
+          $ref: '#/components/schemas/InventoryMovementType'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Cursor-paginated append-only ledger.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryMovementPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /reports/revenue:
+    get:
+      tags:
+      - Reports
+      operationId: getRevenueReport
+      summary: Get Revenue Report
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/FromBusinessDate'
+      - $ref: '#/components/parameters/ToBusinessDate'
+      - name: paymentMethod
+        in: query
+        schema:
+          $ref: '#/components/schemas/PaymentMethod'
+      responses:
+        '200':
+          description: Revenue grouped by business date, not timestamp calendar date.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /reports/inventory:
+    get:
+      tags:
+      - Reports
+      operationId: getInventoryReport
+      summary: Get Inventory Report
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/FromBusinessDate'
+      - $ref: '#/components/parameters/ToBusinessDate'
+      responses:
+        '200':
+          description: Stock by location and movement categories.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /settings/feature-flags:
+    get:
+      tags:
+      - Settings
+      operationId: listFeatureFlags
+      summary: List Feature Flags
+      x-roles:
+      - OWNER
+      responses:
+        '200':
+          description: Feature flags and safe configuration.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FeatureFlag'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /settings/feature-flags/{key}:
+    put:
+      tags:
+      - Settings
+      operationId: updateFeatureFlag
+      summary: Update Feature Flag
+      x-roles:
+      - OWNER
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/FeatureFlagKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - enabled
+              properties:
+                enabled:
+                  type: boolean
+                config:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Feature flag updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureFlag'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /settings/surcharge-rules:
+    get:
+      tags:
+      - Settings
+      operationId: listSurchargeRules
+      summary: List Surcharge Rules
+      x-roles:
+      - OWNER
+      responses:
+        '200':
+          description: Special-day surcharge rules.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SurchargeRule'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Settings
+      operationId: createSurchargeRule
+      summary: Create Surcharge Rule
+      x-roles:
+      - OWNER
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertSurchargeRuleRequest'
+      responses:
+        '201':
+          description: Rule created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SurchargeRule'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /settings/surcharge-rules/{ruleId}:
+    patch:
+      tags:
+      - Settings
+      operationId: updateSurchargeRule
+      summary: Update Surcharge Rule
+      x-roles:
+      - OWNER
+      parameters:
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertSurchargeRuleRequest'
+      responses:
+        '200':
+          description: Rule updated for future sessions only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SurchargeRule'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /events/stream:
+    get:
+      tags:
+      - Events
+      operationId: streamEvents
+      summary: Stream Events
+      description: 'Authenticated SSE stream. Client sends `Last-Event-ID` on reconnect. SSE `id` is the outbox
+        sequence decimal string; payload contains stable `eventId` for deduplication. Delivery is at least once.
+        The API sends `Content-Type: text/event-stream` and `Cache-Control: no-cache, no-transform`, plus a comment
+        heartbeat every 15-30 seconds. Caddy must stream this route without response buffering.'
+      parameters:
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      responses:
+        '200':
+          description: text/event-stream containing EventEnvelope JSON in data fields.
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/EventEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /events/seen:
+    put:
+      tags:
+      - Events
+      operationId: updateEventCursor
+      summary: Update Event Cursor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - lastSeenSequence
+              properties:
+                lastSeenSequence:
+                  type: string
+                  pattern: ^[0-9]+$
+                  description: Non-negative SSE sequence cursor encoded as a base-10 JSON string.
+      responses:
+        '204':
+          description: Cursor updated monotonically.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /audit-logs:
+    get:
+      tags:
+      - Audit
+      operationId: listAuditLogs
+      summary: List important audit events
+      x-roles:
+      - OWNER
+      parameters:
+      - name: action
+        in: query
+        schema:
+          type: string
+          maxLength: 100
+      - name: entityType
+        in: query
+        schema:
+          type: string
+          maxLength: 80
+      - name: entityId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: actorUserId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: from
+        in: query
+        schema:
+          $ref: '#/components/schemas/Timestamp'
+      - name: to
+        in: query
+        schema:
+          $ref: '#/components/schemas/Timestamp'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Cursor-paginated redacted audit records.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogPage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /units/{unitId}:
+    patch:
+      tags:
+      - Catalog
+      operationId: updateUnit
+      summary: Update or deactivate a unit
+      description: Updates display metadata or deactivates the unit. Conversion factors already referenced by historical
+        operations are immutable; create a new product-unit conversion instead of rewriting history.
+      x-roles:
+      - OWNER
+      parameters:
+      - name: unitId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertUnitRequest'
+      responses:
+        '200':
+          description: Unit updated; historical snapshots and conversions remain valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unit'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: karaoke_session
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUID supplied once per command and reused only for an identical retry.
+      schema:
+        type: string
+        format: uuid
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Strong ETag returned from the latest aggregate representation, e.g. `"7"`.
+      schema:
+        type: string
+        pattern: ^"[1-9][0-9]*"$
+    RoomId:
+      name: roomId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    ShiftId:
+      name: shiftId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    InvoiceId:
+      name: invoiceId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+        maxLength: 500
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 30
+    FromBusinessDate:
+      name: fromBusinessDate
+      in: query
+      schema:
+        type: string
+        format: date
+    ToBusinessDate:
+      name: toBusinessDate
+      in: query
+      schema:
+        type: string
+        format: date
+  responses:
+    Unauthorized:
+      description: Authentication required or expired.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Authenticated account lacks the required role.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AccountLocked:
+      description: Account is inactive or locked.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Current server state prevents the command.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    VersionMismatch:
+      description: ETag/version is stale; reload authoritative state.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ValidationFailed:
+      description: Domain or input validation failed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    RateLimited:
+      description: Request rate limited.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    Timestamp:
+      type: string
+      format: date-time
+    MoneyVnd:
+      type: string
+      description: Exact non-negative integer VND encoded as a base-10 JSON string.
+      pattern: ^[0-9]+$
+    RawMoney:
+      type: string
+      pattern: ^-?[0-9]+(\.[0-9]{1,6})?$
+      description: Exact decimal VND represented as a string.
+    Role:
+      type: string
+      enum:
+      - OWNER
+      - CASHIER
+    RoomType:
+      type: string
+      enum:
+      - STANDARD
+      - VIP
+    RoomState:
+      type: string
+      enum:
+      - AVAILABLE
+      - IN_USE
+      - CLEANING
+      - MAINTENANCE
+    SessionStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - COMPLETED
+    ShiftStatus:
+      type: string
+      enum:
+      - OPEN
+      - CLOSED
+    PaymentMethod:
+      type: string
+      enum:
+      - CASH
+      - BANK_TRANSFER
+    InventoryLocation:
+      type: string
+      enum:
+      - MAIN_STOCK
+      - ROOM_ALLOCATED
+      - LOOSE_STOCK
+    InventoryMovementType:
+      type: string
+      enum:
+      - PURCHASE_IN
+      - ALLOCATE_TO_ROOM
+      - RETURN_TO_MAIN
+      - RETURN_TO_LOOSE
+      - SALE
+      - INTERNAL_USE
+      - DAMAGE
+      - LOSS
+      - STOCKTAKE_ADJUSTMENT
+    StockPolicy:
+      type: string
+      enum:
+      - BEER_SEALED_CASE
+      - RETURN_UNOPENED_TO_MAIN
+      - NON_RETURNABLE
+      - NOT_TRACKED
+    FeatureFlagKey:
+      type: string
+      enum:
+      - DYNAMIC_BANK_QR_ENABLED
+      - DISCOUNT_ENABLED
+      - MEMBERSHIP_ENABLED
+      - DEPOSIT_PAYMENT_ENABLED
+      - SPLIT_PAYMENT_ENABLED
+    Problem:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - title
+      - status
+      - code
+      - traceId
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          description: Stable application error code.
+          examples:
+          - ROOM_UNAVAILABLE
+        detail:
+          type:
+          - string
+          - 'null'
+        traceId:
+          type: string
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
+        currentVersion:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+    UserSummary:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - displayName
+      - role
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        username:
+          type: string
+        displayName:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+    UserAccount:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - displayName
+      - role
+      - active
+      - lockedAt
+      - lastLoginAt
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        username:
+          type: string
+        displayName:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        active:
+          type: boolean
+        lockedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        lastLoginAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        version:
+          type: integer
+          minimum: 1
+    CreateCashierRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - displayName
+      - password
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 80
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        password:
+          type: string
+          minLength: 12
+          maxLength: 1024
+    UpdateCashierRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        active:
+          type: boolean
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 80
+        password:
+          type: string
+          minLength: 8
+          maxLength: 1024
+    AuthSession:
+      type: object
+      additionalProperties: false
+      required:
+      - user
+      - currentShift
+      - csrfToken
+      properties:
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        currentShift:
+          oneOf:
+          - $ref: '#/components/schemas/ShiftSummary'
+          - type: 'null'
+        csrfToken:
+          type: string
+          description: Send as X-CSRF-Token on authenticated unsafe requests; never persist in local storage.
+    ShiftSummary:
+      type: object
+      required:
+      - id
+      - shiftNo
+      - status
+      - businessDate
+      - openedAt
+      - openingCashVnd
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        shiftNo:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive monotonic identifier encoded as a base-10 JSON string.
+        status:
+          $ref: '#/components/schemas/ShiftStatus'
+        businessDate:
+          type: string
+          format: date
+        openedAt:
+          $ref: '#/components/schemas/Timestamp'
+        openingCashVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        version:
+          type: integer
+          minimum: 1
+    Shift:
+      allOf:
+      - $ref: '#/components/schemas/ShiftSummary'
+      - type: object
+        properties:
+          openedBy:
+            $ref: '#/components/schemas/UserSummary'
+          closedAt:
+            oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+          closedBy:
+            oneOf:
+            - $ref: '#/components/schemas/UserSummary'
+            - type: 'null'
+          cashInvoiceCount:
+            type:
+            - integer
+            - 'null'
+            minimum: 0
+          cashRevenueVnd:
+            oneOf:
+            - $ref: '#/components/schemas/MoneyVnd'
+            - type: 'null'
+          transferInvoiceCount:
+            type:
+            - integer
+            - 'null'
+            minimum: 0
+          transferRevenueVnd:
+            oneOf:
+            - $ref: '#/components/schemas/MoneyVnd'
+            - type: 'null'
+          totalRevenueVnd:
+            oneOf:
+            - $ref: '#/components/schemas/MoneyVnd'
+            - type: 'null'
+          theoreticalCashVnd:
+            oneOf:
+            - $ref: '#/components/schemas/MoneyVnd'
+            - type: 'null'
+          actualCashVnd:
+            oneOf:
+            - $ref: '#/components/schemas/MoneyVnd'
+            - type: 'null'
+          cashVarianceVnd:
+            type:
+            - string
+            - 'null'
+            pattern: ^-?(0|[1-9][0-9]*)$
+            description: Signed base-10 integer encoded as a JSON string.
+    OpenShiftRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - openingCashVnd
+      properties:
+        openingCashVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+    ShiftClosePreview:
+      type: object
+      additionalProperties: false
+      required:
+      - shiftId
+      - cashInvoiceCount
+      - cashRevenueVnd
+      - transferInvoiceCount
+      - transferRevenueVnd
+      - totalRevenueVnd
+      - theoreticalCashVnd
+      - blockers
+      properties:
+        shiftId:
+          $ref: '#/components/schemas/Uuid'
+        cashInvoiceCount:
+          type: integer
+          minimum: 0
+        cashRevenueVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        transferInvoiceCount:
+          type: integer
+          minimum: 0
+        transferRevenueVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        totalRevenueVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        theoreticalCashVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        blockers:
+          type: array
+          items:
+            type: object
+            required:
+            - code
+            properties:
+              code:
+                type: string
+                enum:
+                - ACTIVE_SESSION
+                - ROOM_IN_USE
+                - CHECKOUT_AWAITING_PAYMENT
+              roomId:
+                type:
+                - string
+                - 'null'
+                format: uuid
+              sessionId:
+                type:
+                - string
+                - 'null'
+                format: uuid
+    CloseShiftRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - actualCashVnd
+      properties:
+        actualCashVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+    Room:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - roomType
+      - hourlyRateVnd
+      - state
+      - active
+      - version
+      - defaults
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        roomType:
+          $ref: '#/components/schemas/RoomType'
+        hourlyRateVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        state:
+          $ref: '#/components/schemas/RoomState'
+        active:
+          type: boolean
+        note:
+          type:
+          - string
+          - 'null'
+        cleaningStartedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        cleaningDueAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        version:
+          type: integer
+          minimum: 1
+        defaults:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomDefaultProduct'
+    RoomDefaultProduct:
+      type: object
+      additionalProperties: false
+      required:
+      - productId
+      - productUnitId
+      - quantity
+      properties:
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        productUnitId:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+    UpsertRoomRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - roomType
+      - hourlyRateVnd
+      - active
+      - defaults
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        roomType:
+          $ref: '#/components/schemas/RoomType'
+        hourlyRateVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        active:
+          type: boolean
+        note:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        defaults:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RoomDefaultProduct'
+    RoomCard:
+      type: object
+      additionalProperties: false
+      required:
+      - room
+      - activeSession
+      - currentEstimate
+      - alerts
+      properties:
+        room:
+          $ref: '#/components/schemas/Room'
+        activeSession:
+          oneOf:
+          - $ref: '#/components/schemas/SessionSummary'
+          - type: 'null'
+        currentEstimate:
+          oneOf:
+          - $ref: '#/components/schemas/BillQuote'
+          - type: 'null'
+        alerts:
+          type: array
+          items:
+            type: string
+            enum:
+            - CHECKOUT_AWAITING_PAYMENT
+    OperationsBootstrap:
+      type: object
+      required:
+      - serverTime
+      - user
+      - currentShift
+      - rooms
+      - lastEventSequence
+      properties:
+        serverTime:
+          $ref: '#/components/schemas/Timestamp'
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        currentShift:
+          oneOf:
+          - $ref: '#/components/schemas/Shift'
+          - type: 'null'
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomCard'
+        lastEventSequence:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+    SessionSummary:
+      type: object
+      required:
+      - id
+      - sessionNo
+      - billingRootSessionId
+      - status
+      - checkInAt
+      - expectedEndAt
+      - checkoutTimeOriginal
+      - checkoutTime
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        sessionNo:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive monotonic identifier encoded as a base-10 JSON string.
+        billingRootSessionId:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        checkInAt:
+          $ref: '#/components/schemas/Timestamp'
+        expectedEndAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        checkoutTimeOriginal:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        checkoutTime:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        version:
+          type: integer
+          minimum: 1
+    RoomUsageSegment:
+      type: object
+      required:
+      - id
+      - sessionId
+      - sequenceNo
+      - roomId
+      - roomName
+      - roomType
+      - hourlyRateVnd
+      - startedAt
+      - endedAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        sessionId:
+          $ref: '#/components/schemas/Uuid'
+        sequenceNo:
+          type: integer
+          minimum: 1
+        roomId:
+          $ref: '#/components/schemas/Uuid'
+        roomName:
+          type: string
+        roomType:
+          $ref: '#/components/schemas/RoomType'
+        hourlyRateVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        startedAt:
+          $ref: '#/components/schemas/Timestamp'
+        endedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+    SessionItem:
+      type: object
+      required:
+      - id
+      - sourceSessionId
+      - productId
+      - productName
+      - baseUnitName
+      - unitPriceVnd
+      - stockPolicy
+      - quantityBaseUnits
+      - default
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        sourceSessionId:
+          $ref: '#/components/schemas/Uuid'
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        productName:
+          type: string
+        baseUnitName:
+          type: string
+        unitPriceVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        stockPolicy:
+          $ref: '#/components/schemas/StockPolicy'
+        quantityBaseUnits:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+        default:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+    SessionDetail:
+      type: object
+      required:
+      - root
+      - sessions
+      - segments
+      - items
+      - quote
+      properties:
+        root:
+          $ref: '#/components/schemas/SessionSummary'
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionSummary'
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomUsageSegment'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionItem'
+        quote:
+          oneOf:
+          - $ref: '#/components/schemas/BillQuote'
+          - type: 'null'
+    OpenSessionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - roomId
+      properties:
+        roomId:
+          $ref: '#/components/schemas/Uuid'
+        checkInAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: Optional; defaults to server time and may be at most 30 minutes earlier.
+        expectedEndAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+    AddSessionItemRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - productId
+      - productUnitId
+      - quantity
+      properties:
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        productUnitId:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+    SetItemQuantityRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - quantityBaseUnits
+      properties:
+        quantityBaseUnits:
+          type: string
+          description: Zero removes the mutable line after inventory disposition is committed. Non-negative base-10
+            integer encoded as a JSON string.
+          pattern: ^(0|[1-9][0-9]*)$
+        returnDisposition:
+          type:
+          - string
+          - 'null'
+          enum:
+          - RETURN_TO_MAIN
+          - RETURN_TO_LOOSE
+          - null
+          description: Required for decreases of tracked products and must match product policy.
+    BillQuote:
+      type: object
+      required:
+      - type
+      - cutoffAt
+      - roomSubtotalRawVnd
+      - itemSubtotalRawVnd
+      - surchargeRateBps
+      - surchargeRawVnd
+      - discountRawVnd
+      - preRoundTotalRawVnd
+      - roundingAdjustmentRawVnd
+      - finalTotalVnd
+      - calculatedAt
+      properties:
+        type:
+          type: string
+          enum:
+          - ESTIMATE
+          - CHECKOUT
+        cutoffAt:
+          $ref: '#/components/schemas/Timestamp'
+        roomSubtotalRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        itemSubtotalRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        surchargeRateBps:
+          type: integer
+          minimum: 0
+        surchargeRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        discountRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        preRoundTotalRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        roundingAdjustmentRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        finalTotalVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        calculatedAt:
+          $ref: '#/components/schemas/Timestamp'
+    Checkout:
+      type: object
+      required:
+      - session
+      - paymentMethod
+      - quote
+      properties:
+        session:
+          $ref: '#/components/schemas/SessionSummary'
+        paymentMethod:
+          oneOf:
+          - $ref: '#/components/schemas/PaymentMethod'
+          - type: 'null'
+        quote:
+          $ref: '#/components/schemas/BillQuote'
+    AdjustTimeRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        checkInAt:
+          $ref: '#/components/schemas/Timestamp'
+        checkoutTime:
+          $ref: '#/components/schemas/Timestamp'
+    TransferSessionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - targetRoomId
+      properties:
+        targetRoomId:
+          $ref: '#/components/schemas/Uuid'
+        expectedEndAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+    MergeSessionsRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - sourceSessionId
+      - sourceVersion
+      properties:
+        sourceSessionId:
+          $ref: '#/components/schemas/Uuid'
+        sourceVersion:
+          type: integer
+          minimum: 1
+        expectedEndAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+    ConfirmPaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - paymentMethod
+      - expectedTotalVnd
+      - confirmation
+      properties:
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        expectedTotalVnd:
+          allOf:
+          - $ref: '#/components/schemas/MoneyVnd'
+          description: Stale-screen guard only; server recalculates and rejects mismatch.
+        confirmation:
+          type: string
+          const: RECEIVED_IN_FULL
+    Invoice:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - invoiceNo
+      - invoiceCode
+      - status
+      - billingRootSessionId
+      - shiftId
+      - businessDate
+      - paymentMethod
+      - roomSubtotalRawVnd
+      - itemSubtotalRawVnd
+      - surchargeRateBps
+      - surchargeRawVnd
+      - discountRawVnd
+      - preRoundTotalRawVnd
+      - roundingAdjustmentRawVnd
+      - totalVnd
+      - paidAt
+      - paidBy
+      - roomLines
+      - itemLines
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        invoiceNo:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive monotonic identifier encoded as a base-10 JSON string.
+        invoiceCode:
+          type: string
+        status:
+          type: string
+          const: PAID
+        billingRootSessionId:
+          $ref: '#/components/schemas/Uuid'
+        shiftId:
+          $ref: '#/components/schemas/Uuid'
+        businessDate:
+          type: string
+          format: date
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        roomSubtotalRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        itemSubtotalRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        surchargeRateBps:
+          type: integer
+          minimum: 0
+        surchargeRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        discountRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        preRoundTotalRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        roundingAdjustmentRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        totalVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        paidAt:
+          $ref: '#/components/schemas/Timestamp'
+        paidBy:
+          $ref: '#/components/schemas/UserSummary'
+        roomLines:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceRoomLine'
+        itemLines:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceItemLine'
+    InvoiceRoomLine:
+      type: object
+      required:
+      - roomName
+      - roomType
+      - startedAt
+      - endedAt
+      - billedMinutes
+      - hourlyRateVnd
+      - amountRawVnd
+      properties:
+        roomName:
+          type: string
+        roomType:
+          $ref: '#/components/schemas/RoomType'
+        startedAt:
+          $ref: '#/components/schemas/Timestamp'
+        endedAt:
+          $ref: '#/components/schemas/Timestamp'
+        billedMinutes:
+          type: integer
+          minimum: 1
+        hourlyRateVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        amountRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+    InvoiceItemLine:
+      type: object
+      required:
+      - productName
+      - baseUnitName
+      - quantityBaseUnits
+      - unitPriceVnd
+      - amountRawVnd
+      properties:
+        productName:
+          type: string
+        baseUnitName:
+          type: string
+        quantityBaseUnits:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+        unitPriceVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        amountRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+    ProductCategory:
+      type: object
+      required:
+      - id
+      - name
+      - active
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        active:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+    UpsertCategoryRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - active
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        active:
+          type: boolean
+    Unit:
+      type: object
+      required:
+      - id
+      - code
+      - name
+      - active
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        code:
+          type: string
+        name:
+          type: string
+        active:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+    UpsertUnitRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - name
+      - active
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 30
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        active:
+          type: boolean
+    ProductUnit:
+      type: object
+      required:
+      - id
+      - unitId
+      - unitName
+      - factorToBase
+      - base
+      - canAllocateToRoom
+      - sealedPackage
+      - active
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        unitId:
+          $ref: '#/components/schemas/Uuid'
+        unitName:
+          type: string
+        factorToBase:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+        base:
+          type: boolean
+        canAllocateToRoom:
+          type: boolean
+        sealedPackage:
+          type: boolean
+        active:
+          type: boolean
+    Product:
+      type: object
+      required:
+      - id
+      - sku
+      - name
+      - categoryId
+      - baseUnitId
+      - salePricePerBaseUnitVnd
+      - stockPolicy
+      - active
+      - units
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        sku:
+          type: string
+        name:
+          type: string
+        categoryId:
+          $ref: '#/components/schemas/Uuid'
+        baseUnitId:
+          $ref: '#/components/schemas/Uuid'
+        salePricePerBaseUnitVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        stockPolicy:
+          $ref: '#/components/schemas/StockPolicy'
+        active:
+          type: boolean
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductUnit'
+        version:
+          type: integer
+          minimum: 1
+    UpsertProductRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - sku
+      - name
+      - categoryId
+      - baseUnitId
+      - salePricePerBaseUnitVnd
+      - stockPolicy
+      - active
+      - units
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 60
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        categoryId:
+          $ref: '#/components/schemas/Uuid'
+        baseUnitId:
+          $ref: '#/components/schemas/Uuid'
+        salePricePerBaseUnitVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        stockPolicy:
+          $ref: '#/components/schemas/StockPolicy'
+        active:
+          type: boolean
+        units:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required:
+            - unitId
+            - factorToBase
+            - base
+            - canAllocateToRoom
+            - sealedPackage
+            - active
+            properties:
+              unitId:
+                $ref: '#/components/schemas/Uuid'
+              factorToBase:
+                type: string
+                pattern: ^[1-9][0-9]*$
+                description: Positive base-10 integer encoded as a JSON string.
+              base:
+                type: boolean
+              canAllocateToRoom:
+                type: boolean
+              sealedPackage:
+                type: boolean
+              active:
+                type: boolean
+    InventoryBalanceView:
+      type: object
+      required:
+      - productId
+      - productName
+      - baseUnitName
+      - mainStockBaseUnits
+      - roomAllocatedBaseUnits
+      - looseStockBaseUnits
+      properties:
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        productName:
+          type: string
+        baseUnitName:
+          type: string
+        mainStockBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        roomAllocatedBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        looseStockBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        sealedPackagesAvailable:
+          type:
+          - string
+          - 'null'
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        sealedPackageSize:
+          type:
+          - string
+          - 'null'
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+    PurchaseStockRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - productId
+      - productUnitId
+      - quantity
+      - reason
+      properties:
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        productUnitId:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    InventoryAdjustmentRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - productId
+      - location
+      - movementType
+      - quantityBaseUnits
+      - reason
+      properties:
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        location:
+          type: string
+          enum:
+          - MAIN_STOCK
+          - LOOSE_STOCK
+        movementType:
+          type: string
+          enum:
+          - INTERNAL_USE
+          - DAMAGE
+          - LOSS
+          - STOCKTAKE_ADJUSTMENT
+        quantityBaseUnits:
+          type: string
+          description: Positive for outbound types; signed delta for stocktake adjustment. Signed base-10 integer
+            encoded as a JSON string.
+          pattern: ^-?(0|[1-9][0-9]*)$
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    InventoryMovement:
+      type: object
+      required:
+      - id
+      - movementNo
+      - movementType
+      - productId
+      - quantityBaseUnits
+      - occurredAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        movementNo:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive monotonic identifier encoded as a base-10 JSON string.
+        movementType:
+          $ref: '#/components/schemas/InventoryMovementType'
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        quantityBaseUnits:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive base-10 integer encoded as a JSON string.
+        fromLocation:
+          oneOf:
+          - $ref: '#/components/schemas/InventoryLocation'
+          - type: 'null'
+        toLocation:
+          oneOf:
+          - $ref: '#/components/schemas/InventoryLocation'
+          - type: 'null'
+        reason:
+          type:
+          - string
+          - 'null'
+        occurredAt:
+          $ref: '#/components/schemas/Timestamp'
+    FeatureFlag:
+      type: object
+      required:
+      - key
+      - enabled
+      - config
+      - version
+      properties:
+        key:
+          $ref: '#/components/schemas/FeatureFlagKey'
+        enabled:
+          type: boolean
+        config:
+          type: object
+          additionalProperties: true
+        version:
+          type: integer
+          minimum: 1
+    SurchargeRule:
+      type: object
+      required:
+      - id
+      - name
+      - startDate
+      - endDate
+      - rateBps
+      - priority
+      - active
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        rateBps:
+          type: integer
+          minimum: 0
+        priority:
+          type: integer
+        active:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+    UpsertSurchargeRuleRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - startDate
+      - endDate
+      - rateBps
+      - priority
+      - active
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        rateBps:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        priority:
+          type: integer
+        active:
+          type: boolean
+    EventEnvelope:
+      type: object
+      required:
+      - sequence
+      - eventId
+      - type
+      - occurredAt
+      - data
+      properties:
+        sequence:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive monotonic identifier encoded as a base-10 JSON string.
+        eventId:
+          $ref: '#/components/schemas/Uuid'
+        type:
+          type: string
+          enum:
+          - ROOM_STATE_CHANGED
+          - SESSION_UPDATED
+          - SHIFT_UPDATED
+          - INVENTORY_UPDATED
+        occurredAt:
+          $ref: '#/components/schemas/Timestamp'
+        data:
+          oneOf:
+          - $ref: '#/components/schemas/RoomStateChangedEventData'
+          - $ref: '#/components/schemas/SessionUpdatedEventData'
+          - $ref: '#/components/schemas/ShiftUpdatedEventData'
+          - $ref: '#/components/schemas/InventoryUpdatedEventData'
+    AuditLog:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - auditNo
+      - action
+      - actorType
+      - entityType
+      - entityId
+      - requestId
+      - occurredAt
+      - metadata
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        auditNo:
+          type: string
+          pattern: ^[1-9][0-9]*$
+          description: Positive monotonic identifier encoded as a base-10 JSON string.
+        action:
+          type: string
+        actorType:
+          type: string
+          enum:
+          - USER
+          - SYSTEM
+        actor:
+          oneOf:
+          - $ref: '#/components/schemas/UserSummary'
+          - type: 'null'
+        entityType:
+          type: string
+        entityId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        requestId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        beforeData:
+          type:
+          - object
+          - 'null'
+          additionalProperties: true
+        afterData:
+          type:
+          - object
+          - 'null'
+          additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+        occurredAt:
+          $ref: '#/components/schemas/Timestamp'
+    RevenueReport:
+      type: object
+      required:
+      - fromBusinessDate
+      - toBusinessDate
+      - totalRevenueVnd
+      - roomRevenueRawVnd
+      - itemRevenueRawVnd
+      - surchargeRevenueRawVnd
+      - cashRevenueVnd
+      - transferRevenueVnd
+      - invoiceCount
+      - byBusinessDate
+      properties:
+        fromBusinessDate:
+          type: string
+          format: date
+        toBusinessDate:
+          type: string
+          format: date
+        totalRevenueVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        roomRevenueRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        itemRevenueRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        surchargeRevenueRawVnd:
+          $ref: '#/components/schemas/RawMoney'
+        cashRevenueVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        transferRevenueVnd:
+          $ref: '#/components/schemas/MoneyVnd'
+        invoiceCount:
+          type: integer
+          minimum: 0
+        byBusinessDate:
+          type: array
+          items:
+            type: object
+            required:
+            - businessDate
+            - totalRevenueVnd
+            - invoiceCount
+            properties:
+              businessDate:
+                type: string
+                format: date
+              totalRevenueVnd:
+                $ref: '#/components/schemas/MoneyVnd'
+              invoiceCount:
+                type: integer
+                minimum: 0
+    PageMeta:
+      type: object
+      required:
+      - nextCursor
+      properties:
+        nextCursor:
+          type:
+          - string
+          - 'null'
+    ShiftPage:
+      type: object
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Shift'
+        page:
+          $ref: '#/components/schemas/PageMeta'
+    InvoicePage:
+      type: object
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invoice'
+        page:
+          $ref: '#/components/schemas/PageMeta'
+    ProductPage:
+      type: object
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+        page:
+          $ref: '#/components/schemas/PageMeta'
+    InventoryMovementPage:
+      type: object
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryMovement'
+        page:
+          $ref: '#/components/schemas/PageMeta'
+    AuditLogPage:
+      type: object
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLog'
+        page:
+          $ref: '#/components/schemas/PageMeta'
+    RoomStateChangedEventData:
+      type: object
+      additionalProperties: false
+      required:
+      - roomId
+      - state
+      - version
+      properties:
+        roomId:
+          $ref: '#/components/schemas/Uuid'
+        state:
+          $ref: '#/components/schemas/RoomState'
+        version:
+          type: integer
+          minimum: 1
+    SessionUpdatedEventData:
+      type: object
+      additionalProperties: false
+      required:
+      - sessionId
+      - version
+      properties:
+        sessionId:
+          $ref: '#/components/schemas/Uuid'
+        roomId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+    ShiftUpdatedEventData:
+      type: object
+      additionalProperties: false
+      required:
+      - shiftId
+      - status
+      - version
+      properties:
+        shiftId:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          $ref: '#/components/schemas/ShiftStatus'
+        version:
+          type: integer
+          minimum: 1
+    InventoryUpdatedEventData:
+      type: object
+      additionalProperties: false
+      required:
+      - productId
+      properties:
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        movementId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+    InventoryReportProduct:
+      type: object
+      additionalProperties: false
+      required:
+      - productId
+      - productName
+      - baseUnitName
+      - soldBaseUnits
+      - returnedToMainBaseUnits
+      - returnedToLooseBaseUnits
+      - internalUseBaseUnits
+      - damageBaseUnits
+      - lossBaseUnits
+      - stocktakeNetBaseUnits
+      - mainStockBaseUnits
+      - roomAllocatedBaseUnits
+      - looseStockBaseUnits
+      properties:
+        productId:
+          $ref: '#/components/schemas/Uuid'
+        productName:
+          type: string
+        baseUnitName:
+          type: string
+        soldBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        returnedToMainBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        returnedToLooseBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        internalUseBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        damageBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        lossBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        stocktakeNetBaseUnits:
+          type: string
+          pattern: ^-?(0|[1-9][0-9]*)$
+          description: Signed base-10 integer encoded as a JSON string.
+        mainStockBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        roomAllocatedBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+        looseStockBaseUnits:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Non-negative base-10 integer encoded as a JSON string.
+    InventoryReport:
+      type: object
+      additionalProperties: false
+      required:
+      - fromBusinessDate
+      - toBusinessDate
+      - topSellingProducts
+      - products
+      properties:
+        fromBusinessDate:
+          type: string
+          format: date
+        toBusinessDate:
+          type: string
+          format: date
+        topSellingProducts:
+          type: array
+          description: Products ranked by sold quantity in base units.
+          items:
+            $ref: '#/components/schemas/InventoryReportProduct'
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryReportProduct'
+x-error-codes:
+  authentication:
+  - AUTH_REQUIRED
+  - INVALID_CREDENTIALS
+  - ACCOUNT_LOCKED
+  - OPEN_SHIFT_LOGOUT_BLOCKED
+  - FORBIDDEN
+  concurrency:
+  - VERSION_MISMATCH
+  - IDEMPOTENCY_KEY_REUSED
+  - REQUEST_IN_PROGRESS
+  - CONCURRENT_MODIFICATION
+  shifts:
+  - SHIFT_ALREADY_OPEN
+  - SHIFT_NOT_OPEN
+  - SHIFT_ALREADY_CLOSED
+  - OPENING_CASH_LOCKED
+  - ACTIVE_SESSIONS_BLOCK_SHIFT_CLOSE
+  rooms_and_sessions:
+  - ROOM_UNAVAILABLE
+  - ROOM_NOT_AVAILABLE
+  - ROOM_IN_MAINTENANCE
+  - ROOM_CLEANING
+  - SESSION_NOT_ACTIVE
+  - CHECK_IN_IN_FUTURE
+  - CHECK_IN_TOO_EARLY
+  - CHECK_IN_BEFORE_PREVIOUS_SESSION_END
+  - CHECKOUT_NOT_STARTED
+  - CHECKOUT_TIME_OUT_OF_RANGE
+  - CHECKOUT_TIME_IN_FUTURE
+  - NEGATIVE_SESSION_DURATION
+  - INVALID_MERGE_TARGET
+  - ALREADY_PAID
+  - TOTAL_CHANGED
+  - CHECKOUT_ALREADY_STARTED
+  - SURCHARGE_SNAPSHOT_MISMATCH
+  inventory:
+  - INSUFFICIENT_STOCK
+  - INVALID_PRODUCT_UNIT
+  - INVALID_RETURN_DISPOSITION
+  - LOOSE_STOCK_NOT_ALLOCATABLE
+  - STOCK_BALANCE_WOULD_BE_NEGATIVE
+x-contract-rules:
+- All command timestamps are decided or validated against server time.
+- All non-safe commands require Idempotency-Key.
+- Authenticated unsafe methods require same-origin Origin validation and an application CSRF token; the session
+  cookie is HttpOnly, Secure in production, and SameSite=Strict.
+- Mutable aggregates return a strong ETag derived from version; versioned mutations require If-Match.
+- Clients never send shiftId, businessDate, prices, surcharge rates, calculated line amounts, or invoice status.
+- Internal errors use RFC 9457 application/problem+json with stable code and traceId.
+- Payment is irreversible and has no update/delete/void/refund/reversal endpoint.
+- Cash variance is stored as actual minus theoretical cash; no explanation or statement text is accepted or stored
+  by the application.
+- The first checkout stores immutable checkout_time_original and the initial effective checkout_time. Allowed pre-PAID
+  edits never replace the original timestamp.
+- Transfer and merge are rejected once checkout_time_original is present; the session cannot resume after checkout
+  begins.
+- There is no room-session cancellation endpoint or status. Room failures use transfer within the same session,
+  and even short use remains billable.
+- Payment is irreversible and has no update, delete, VOID, refund, or reversal endpoint for OWNER or CASHIER.
+- Public website and booking endpoints are absent from internal v1 and will be designed after the internal system
+  is complete.
+- Every database bigint/Prisma BigInt is serialized in JSON as a signed, non-negative, or positive base-10 decimal
+  string according to its domain; clients must never coerce it to JavaScript Number.

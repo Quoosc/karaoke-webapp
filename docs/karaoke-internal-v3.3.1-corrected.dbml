@@ -1,0 +1,614 @@
+Project KaraokeInternalV331 {
+  database_type: 'PostgreSQL'
+  Note: 'Internal Phase 1 only. Binding rules: zero VOID/refund/reversal, no session cancellation, checkout original timestamp is immutable, and public booking is deferred.'
+}
+
+Enum role_enum {
+  OWNER
+  CASHIER
+}
+
+Enum feature_flag_key_enum {
+  DYNAMIC_BANK_QR_ENABLED
+  DISCOUNT_ENABLED
+  MEMBERSHIP_ENABLED
+  DEPOSIT_PAYMENT_ENABLED
+  SPLIT_PAYMENT_ENABLED
+}
+
+Enum room_type_enum {
+  STANDARD
+  VIP
+}
+
+Enum room_state_enum {
+  AVAILABLE
+  IN_USE
+  CLEANING
+  MAINTENANCE
+}
+
+Enum shift_status_enum {
+  OPEN
+  CLOSED
+}
+
+Enum session_status_enum {
+  ACTIVE
+  COMPLETED
+}
+
+Enum session_completion_reason_enum {
+  PAID
+  MERGED
+}
+
+Enum segment_ended_reason_enum {
+  TRANSFER
+  MERGE
+  PAID
+}
+
+Enum stock_policy_enum {
+  BEER_SEALED_CASE
+  RETURN_UNOPENED_TO_MAIN
+  NON_RETURNABLE
+  NOT_TRACKED
+}
+
+Enum payment_method_enum {
+  CASH
+  BANK_TRANSFER
+}
+
+Enum invoice_status_enum {
+  PAID
+}
+
+Enum global_stock_location_enum {
+  MAIN_STOCK
+  LOOSE_STOCK
+}
+
+Enum inventory_location_enum {
+  MAIN_STOCK
+  ROOM_ALLOCATED
+  LOOSE_STOCK
+}
+
+Enum inventory_movement_type_enum {
+  PURCHASE_IN
+  ALLOCATE_TO_ROOM
+  RETURN_TO_MAIN
+  RETURN_TO_LOOSE
+  SALE
+  INTERNAL_USE
+  DAMAGE
+  LOSS
+  STOCKTAKE_ADJUSTMENT
+}
+
+Enum quote_type_enum {
+  ESTIMATE
+  CHECKOUT
+}
+
+Enum idempotency_status_enum {
+  IN_PROGRESS
+  COMPLETED
+}
+
+Enum actor_type_enum {
+  USER
+  SYSTEM
+}
+
+Table users {
+  id uuid [pk]
+  username "varchar(80)" [not null]
+  display_name "varchar(120)" [not null]
+  password_hash text [not null, note: 'Argon2id hash only']
+  role role_enum [not null]
+  is_active boolean [not null, default: true]
+  locked_at "timestamptz(3)"
+  password_changed_at "timestamptz(3)" [not null]
+  last_login_at "timestamptz(3)"
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    `lower(username)` [unique, name: 'ux_users_username_lower']
+  }
+
+  Note: 'The application prevents locking/demoting the last active OWNER and revokes active auth sessions when a user is locked.'
+}
+
+Table auth_sessions {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  token_hash bytea [not null, unique]
+  created_at "timestamptz(3)" [not null]
+  last_seen_at "timestamptz(3)" [not null]
+  expires_at "timestamptz(3)" [not null]
+  revoked_at "timestamptz(3)"
+  ip_hash bytea
+  user_agent_summary "varchar(255)"
+
+  Indexes {
+    (user_id, expires_at) [name: 'ix_auth_sessions_user_expiry']
+  }
+
+  Note: 'Migration adds a partial index for active sessions where revoked_at IS NULL.'
+}
+
+Table feature_flags {
+  key feature_flag_key_enum [pk]
+  enabled boolean [not null, default: false]
+  config jsonb
+  version integer [not null, default: 1]
+  updated_by_user_id uuid [ref: > users.id]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+}
+
+Table special_day_surcharge_rules {
+  id uuid [pk]
+  name "varchar(120)" [not null]
+  start_date date [not null]
+  end_date date [not null]
+  rate_bps integer [not null, note: '0..100000; 1000 = 10%']
+  priority integer [not null]
+  is_active boolean [not null, default: true]
+  version integer [not null, default: 1]
+  created_by_user_id uuid [not null, ref: > users.id]
+  updated_by_user_id uuid [ref: > users.id]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Note: 'Migration CHECKs end_date >= start_date and rate_bps range; after enabling btree_gist, a GiST exclusion constraint prevents overlapping active rules with equal priority.'
+}
+
+Table rooms {
+  id uuid [pk]
+  name "varchar(80)" [not null]
+  room_type room_type_enum [not null]
+  hourly_rate_vnd bigint [not null, note: 'CHECK >= 0']
+  state room_state_enum [not null, default: 'AVAILABLE']
+  is_active boolean [not null, default: true]
+  note text
+  cleaning_started_at "timestamptz(3)"
+  cleaning_due_at "timestamptz(3)"
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    `lower(name)` [unique, name: 'ux_rooms_name_lower']
+  }
+
+  Note: 'CLEANING requires both cleaning timestamps and due > started; all other states require both timestamps NULL.'
+}
+
+Table room_default_products {
+  room_id uuid [not null, ref: > rooms.id]
+  product_id uuid [not null, ref: > products.id]
+  display_product_unit_id uuid [not null, ref: > product_units.id]
+  quantity_base_units bigint [not null, note: 'CHECK > 0']
+  sort_order integer [not null, default: 0]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (room_id, product_id) [pk]
+  }
+
+  Note: 'The service verifies display_product_unit_id belongs to product_id and converts exactly to quantity_base_units.'
+}
+
+Table shifts {
+  id uuid [pk]
+  shift_no bigint [not null, unique, increment, note: 'Positive display sequence']
+  status shift_status_enum [not null, default: 'OPEN']
+  business_date date [not null, note: 'Fixed at open in venue timezone']
+  opened_at "timestamptz(3)" [not null]
+  opened_by_user_id uuid [not null, ref: > users.id]
+  opening_cash_vnd bigint [not null, note: 'CHECK >= 0']
+  closed_at "timestamptz(3)"
+  closed_by_user_id uuid [ref: > users.id]
+  cash_invoice_count integer
+  cash_revenue_vnd bigint
+  transfer_invoice_count integer
+  transfer_revenue_vnd bigint
+  total_revenue_vnd bigint
+  theoretical_cash_vnd bigint
+  actual_cash_vnd bigint
+  cash_variance_vnd bigint [note: 'actual - theoretical; explanation remains outside the app']
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (status) [name: 'ix_shifts_status']
+    (business_date, opened_at) [name: 'ix_shifts_business_date_opened_at']
+  }
+
+  Note: 'Migration adds ux_shifts_single_open WHERE status = OPEN, OPEN/CLOSED snapshot CHECKs, and an immutability trigger for CLOSED rows.'
+}
+
+Table product_categories {
+  id uuid [pk]
+  name "varchar(100)" [not null]
+  sort_order integer [not null, default: 0]
+  is_active boolean [not null, default: true]
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    `lower(name)` [unique, name: 'ux_product_categories_name_lower']
+  }
+}
+
+Table units {
+  id uuid [pk]
+  code "varchar(30)" [not null, unique]
+  name "varchar(60)" [not null]
+  is_active boolean [not null, default: true]
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+}
+
+Table products {
+  id uuid [pk]
+  sku "varchar(60)" [not null]
+  name "varchar(160)" [not null]
+  category_id uuid [not null, ref: > product_categories.id]
+  base_unit_id uuid [not null, ref: > units.id]
+  sale_price_per_base_unit_vnd bigint [not null, note: 'CHECK >= 0']
+  stock_policy stock_policy_enum [not null]
+  is_active boolean [not null, default: true]
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    `lower(sku)` [unique, name: 'ux_products_sku_lower']
+  }
+}
+
+Table product_units {
+  id uuid [pk]
+  product_id uuid [not null, ref: > products.id]
+  unit_id uuid [not null, ref: > units.id]
+  factor_to_base bigint [not null, note: 'CHECK > 0; base unit factor = 1']
+  is_base boolean [not null, default: false]
+  can_allocate_to_room boolean [not null, default: true]
+  is_sealed_package boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (product_id, unit_id) [unique, name: 'ux_product_units_product_unit']
+  }
+
+  Note: 'Migration enforces one base unit per product; the service enforces one active sealed package for BEER_SEALED_CASE and exact allocation multiples.'
+}
+
+Table room_sessions {
+  id uuid [pk]
+  session_no bigint [not null, unique, increment, note: 'Positive display sequence']
+  shift_id uuid [not null, ref: > shifts.id]
+  business_date date [not null]
+  status session_status_enum [not null, default: 'ACTIVE']
+  completion_reason session_completion_reason_enum
+  billing_root_session_id uuid [not null, ref: > room_sessions.id]
+  merged_into_session_id uuid [ref: > room_sessions.id]
+  opened_at "timestamptz(3)" [not null]
+  check_in_at "timestamptz(3)" [not null]
+  expected_end_at "timestamptz(3)"
+  checkout_time_original "timestamptz(3)" [note: 'Immutable once non-null']
+  checkout_time "timestamptz(3)" [note: 'Effective checkout time; editable only before PAID']
+  selected_payment_method payment_method_enum
+  surcharge_rule_id uuid [ref: > special_day_surcharge_rules.id]
+  surcharge_name_snapshot "varchar(120)"
+  surcharge_rate_bps_snapshot integer [not null, default: 0]
+  completed_at "timestamptz(3)"
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (shift_id, status) [name: 'ix_room_sessions_shift_status']
+    (billing_root_session_id) [name: 'ix_room_sessions_billing_root']
+    (business_date) [name: 'ix_room_sessions_business_date']
+  }
+
+  Note: 'Migration adds ux_sessions_one_active_per_billing_root WHERE status = ACTIVE, state/completion CHECKs, paired checkout timestamp CHECK, and immutable checkout_time_original trigger. Transfer/merge are forbidden after checkout starts.'
+}
+
+Table room_usage_segments {
+  id uuid [pk]
+  session_id uuid [not null, ref: > room_sessions.id]
+  sequence_no integer [not null]
+  room_id uuid [not null, ref: > rooms.id]
+  room_name_snapshot "varchar(80)" [not null]
+  room_type_snapshot room_type_enum [not null]
+  hourly_rate_vnd_snapshot bigint [not null, note: 'CHECK >= 0']
+  started_at "timestamptz(3)" [not null]
+  ended_at "timestamptz(3)"
+  ended_reason segment_ended_reason_enum
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (session_id, sequence_no) [unique, name: 'ux_room_usage_session_sequence']
+    (room_id) [name: 'ix_room_usage_room']
+  }
+
+  Note: 'Migration adds ux_room_usage_one_open_segment WHERE ended_at IS NULL and CHECKs ended_at > started_at plus ended_at/ended_reason pairing.'
+}
+
+Table session_items {
+  id uuid [pk]
+  session_id uuid [not null, ref: > room_sessions.id]
+  product_id uuid [not null, ref: > products.id]
+  product_name_snapshot "varchar(160)" [not null]
+  base_unit_name_snapshot "varchar(60)" [not null]
+  unit_price_vnd_snapshot bigint [not null, note: 'CHECK >= 0']
+  stock_policy_snapshot stock_policy_enum [not null]
+  quantity_base_units bigint [not null, note: 'CHECK > 0']
+  is_default boolean [not null, default: false]
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (session_id, product_id) [name: 'ix_session_items_session_product']
+  }
+}
+
+Table session_quotes {
+  id uuid [pk]
+  billing_root_session_id uuid [not null, ref: > room_sessions.id]
+  quote_type quote_type_enum [not null]
+  cutoff_at "timestamptz(3)" [not null]
+  room_subtotal_raw_vnd "numeric(20,6)" [not null]
+  item_subtotal_raw_vnd "numeric(20,6)" [not null]
+  surcharge_raw_vnd "numeric(20,6)" [not null]
+  discount_raw_vnd "numeric(20,6)" [not null, default: 0]
+  pre_round_total_raw_vnd "numeric(20,6)" [not null]
+  rounding_adjustment_raw_vnd "numeric(20,6)" [not null]
+  final_total_vnd bigint [not null, note: 'CHECK >= 0 and multiple of 1000']
+  calculation_snapshot jsonb [not null]
+  calculated_at "timestamptz(3)" [not null]
+  is_current boolean [not null, default: true]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (billing_root_session_id, quote_type) [name: 'ix_session_quotes_root_type']
+  }
+
+  Note: 'Migration adds a partial unique index on (billing_root_session_id, quote_type) WHERE is_current.'
+}
+
+Table stock_balances {
+  product_id uuid [not null, ref: > products.id]
+  location global_stock_location_enum [not null]
+  quantity_base_units bigint [not null, default: 0, note: 'CHECK >= 0']
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (product_id, location) [pk]
+  }
+
+  Note: 'Global balances contain only MAIN_STOCK and LOOSE_STOCK. ROOM_ALLOCATED exists exclusively in session_stock_balances.'
+}
+
+Table session_stock_balances {
+  session_id uuid [not null, ref: > room_sessions.id]
+  product_id uuid [not null, ref: > products.id]
+  quantity_base_units bigint [not null, default: 0, note: 'CHECK >= 0']
+  version integer [not null, default: 1]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (session_id, product_id) [pk]
+  }
+}
+
+Table inventory_movements {
+  id uuid [pk]
+  movement_no bigint [not null, unique, increment, note: 'Positive ordered audit cursor']
+  movement_type inventory_movement_type_enum [not null]
+  product_id uuid [not null, ref: > products.id]
+  quantity_base_units bigint [not null, note: 'CHECK > 0']
+  from_location inventory_location_enum
+  to_location inventory_location_enum
+  from_session_id uuid [ref: > room_sessions.id]
+  to_session_id uuid [ref: > room_sessions.id]
+  invoice_id uuid [ref: > invoices.id]
+  request_id uuid [not null]
+  reason text
+  source_balance_before bigint
+  source_balance_after bigint
+  destination_balance_before bigint
+  destination_balance_after bigint
+  actor_user_id uuid [ref: > users.id]
+  occurred_at "timestamptz(3)" [not null]
+  created_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (product_id, occurred_at) [name: 'ix_inventory_movements_product_time']
+    (invoice_id) [name: 'ix_inventory_movements_invoice']
+    (request_id) [name: 'ix_inventory_movements_request']
+  }
+
+  Note: 'Append-only. Migration CHECKs source/destination/session combinations. SALE requires invoice_id and ROOM_ALLOCATED source; exceptional movements require a nonblank reason.'
+}
+
+Table invoices {
+  id uuid [pk]
+  invoice_no bigint [not null, unique, increment, note: 'Positive display sequence']
+  invoice_code "varchar(40)" [not null, unique]
+  billing_root_session_id uuid [not null, unique, ref: - room_sessions.id]
+  shift_id uuid [not null, ref: > shifts.id]
+  business_date date [not null]
+  status invoice_status_enum [not null, default: 'PAID']
+  payment_method payment_method_enum [not null]
+  room_subtotal_raw_vnd "numeric(20,6)" [not null]
+  item_subtotal_raw_vnd "numeric(20,6)" [not null]
+  surcharge_rate_bps_snapshot integer [not null, default: 0]
+  surcharge_raw_vnd "numeric(20,6)" [not null]
+  discount_raw_vnd "numeric(20,6)" [not null, default: 0]
+  pre_round_total_raw_vnd "numeric(20,6)" [not null]
+  rounding_adjustment_raw_vnd "numeric(20,6)" [not null]
+  total_vnd bigint [not null, note: 'CHECK >= 0 and multiple of 1000']
+  paid_at "timestamptz(3)" [not null]
+  paid_by_user_id uuid [not null, ref: > users.id]
+  request_id uuid [not null, unique]
+  created_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (shift_id, payment_method, paid_at) [name: 'ix_invoices_shift_method_paid']
+    (business_date, paid_at) [name: 'ix_invoices_business_date_paid']
+  }
+
+  Note: 'Only PAID exists. The table and all invoice children are append-only; migration triggers deny update/delete. There are no VOID, refund, or reversal entities.'
+}
+
+Table invoice_session_links {
+  invoice_id uuid [not null, ref: > invoices.id]
+  session_id uuid [not null, ref: > room_sessions.id]
+
+  Indexes {
+    (invoice_id, session_id) [pk]
+  }
+}
+
+Table invoice_room_lines {
+  id uuid [pk]
+  invoice_id uuid [not null, ref: > invoices.id]
+  source_session_id uuid [not null, ref: > room_sessions.id]
+  source_segment_id uuid [not null, ref: > room_usage_segments.id]
+  sequence_no integer [not null]
+  room_name_snapshot "varchar(80)" [not null]
+  room_type_snapshot room_type_enum [not null]
+  started_at "timestamptz(3)" [not null]
+  ended_at "timestamptz(3)" [not null]
+  billed_minutes integer [not null, note: 'CHECK > 0']
+  hourly_rate_vnd_snapshot bigint [not null, note: 'CHECK >= 0']
+  line_amount_raw_vnd "numeric(20,6)" [not null]
+  created_at "timestamptz(3)" [not null]
+}
+
+Table invoice_item_lines {
+  id uuid [pk]
+  invoice_id uuid [not null, ref: > invoices.id]
+  source_session_id uuid [not null, ref: > room_sessions.id]
+  source_session_item_id uuid [not null, ref: > session_items.id]
+  product_name_snapshot "varchar(160)" [not null]
+  base_unit_name_snapshot "varchar(60)" [not null]
+  quantity_base_units bigint [not null, note: 'CHECK > 0']
+  unit_price_vnd_snapshot bigint [not null, note: 'CHECK >= 0']
+  line_amount_raw_vnd "numeric(20,6)" [not null]
+  created_at "timestamptz(3)" [not null]
+}
+
+Table invoice_prints {
+  id uuid [pk]
+  invoice_id uuid [not null, ref: > invoices.id]
+  print_number integer [not null]
+  printed_at "timestamptz(3)" [not null]
+  printed_by_user_id uuid [not null, ref: > users.id]
+  is_copy boolean [not null]
+  request_id uuid [not null, unique]
+  created_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (invoice_id, print_number) [unique, name: 'ux_invoice_prints_invoice_number']
+  }
+}
+
+Table idempotency_records {
+  id uuid [pk]
+  scope "varchar(160)" [not null]
+  idempotency_key "varchar(120)" [not null]
+  request_hash bytea [not null]
+  status idempotency_status_enum [not null, default: 'IN_PROGRESS']
+  response_status integer
+  response_body jsonb
+  resource_type "varchar(80)"
+  resource_id uuid
+  locked_until "timestamptz(3)" [not null]
+  expires_at "timestamptz(3)" [not null]
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (scope, idempotency_key) [unique, name: 'ux_idempotency_scope_key']
+    (expires_at) [name: 'ix_idempotency_expires_at']
+  }
+}
+
+Table outbox_events {
+  sequence_no bigint [pk, increment, note: 'Positive SSE resume cursor']
+  event_id uuid [not null, unique]
+  event_type "varchar(100)" [not null]
+  aggregate_type "varchar(80)" [not null]
+  aggregate_id uuid [not null]
+  payload jsonb [not null, note: 'Minimal redacted payload']
+  occurred_at "timestamptz(3)" [not null]
+  published_at "timestamptz(3)"
+  attempt_count integer [not null, default: 0]
+  next_attempt_at "timestamptz(3)"
+  last_error_summary text
+  created_at "timestamptz(3)" [not null]
+  updated_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (published_at, next_attempt_at, sequence_no) [name: 'ix_outbox_publish_queue']
+  }
+
+  Note: 'Written in the same transaction as the aggregate. Publish only after commit; delivery is at least once and clients deduplicate by event_id.'
+}
+
+Table user_event_cursors {
+  user_id uuid [pk, ref: - users.id]
+  last_seen_outbox_sequence bigint [not null, default: 0, note: 'CHECK >= 0']
+  updated_at "timestamptz(3)" [not null]
+}
+
+Table audit_logs {
+  id uuid [pk]
+  audit_no bigint [not null, unique, increment, note: 'Positive audit sequence']
+  action "varchar(100)" [not null]
+  actor_type actor_type_enum [not null]
+  actor_user_id uuid [ref: > users.id]
+  entity_type "varchar(80)" [not null]
+  entity_id uuid
+  request_id uuid
+  before_data jsonb
+  after_data jsonb
+  metadata jsonb [not null]
+  occurred_at "timestamptz(3)" [not null]
+  created_at "timestamptz(3)" [not null]
+
+  Indexes {
+    (entity_type, entity_id, occurred_at) [name: 'ix_audit_entity_time']
+    (actor_user_id, occurred_at) [name: 'ix_audit_actor_time']
+    (request_id) [name: 'ix_audit_request']
+  }
+
+  Note: 'Append-only and redacted. Migration privileges/triggers deny update/delete to the runtime role.'
+}
+
+Note migration_only_guards {
+  'DBML documents but does not fully generate btree_gist installation, PostgreSQL partial indexes, exclusion constraints, immutable-row triggers, or cross-table invariants. The Prisma migration.sql remains authoritative for these guards.'
+}
