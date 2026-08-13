@@ -8,6 +8,8 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
 
 import { AppModule } from './app.module';
+import { ProblemDetailsFilter } from './common/http/problem-details.filter';
+import { ExactValuesInterceptor } from './common/serialization/exact-values.interceptor';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -20,6 +22,8 @@ async function bootstrap() {
   app.useLogger(app.get(Logger));
   app.enableShutdownHooks();
   app.setGlobalPrefix('api/v1');
+  app.useGlobalFilters(new ProblemDetailsFilter());
+  app.useGlobalInterceptors(new ExactValuesInterceptor());
   app.useGlobalPipes(
     new ValidationPipe({
       forbidNonWhitelisted: true,
@@ -37,8 +41,10 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Karaoke Webapp API')
-    .setDescription('REST API for Karaoke Webapp')
-    .setVersion('0.0.0')
+    .setDescription('Internal REST API for Karaoke Webapp')
+    .setVersion('1.0.0')
+    .addCookieAuth('karaoke_session')
+    .addServer('/api/v1', 'Same-origin API through Caddy')
     .build();
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('docs', app, document);

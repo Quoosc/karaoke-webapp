@@ -31,6 +31,12 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-karaoke}:${POSTGRES_PASSWORD:-karaoke_dev_password}@postgres:5432/${POSTGRES_DB:-karaoke}
       COUNTER_WEB_ORIGIN: http://localhost:5173
       PUBLIC_WEB_ORIGIN: http://localhost:3000
+      VENUE_TIMEZONE: Asia/Ho_Chi_Minh
+      SESSION_COOKIE_NAME: karaoke_session
+      SESSION_COOKIE_SECURE: 'false'
+      SESSION_COOKIE_SAME_SITE: strict
+      CSRF_COOKIE_NAME: karaoke_csrf
+      CSRF_HEADER_NAME: X-CSRF-Token
     ports:
       - '3001:3001'
     depends_on:

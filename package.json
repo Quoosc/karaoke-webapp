@@ -18,6 +18,7 @@
     "db:generate": "dotenv -- corepack pnpm --filter @karaoke/api db:generate",
     "db:migrate:dev": "dotenv -- corepack pnpm --filter @karaoke/api db:migrate:dev",
     "db:studio": "dotenv -- corepack pnpm --filter @karaoke/api db:studio",
+    "db:seed": "dotenv -- corepack pnpm --filter @karaoke/api db:seed",
     "compose:up": "docker compose up -d postgres",
     "compose:down": "docker compose down",
     "compose:logs": "docker compose logs -f"

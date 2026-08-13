@@ -1,4 +1,4 @@
-FROM node:24-alpine AS base
+FROM node:24.19.0-alpine AS base
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -19,7 +19,7 @@ ARG NEXT_PUBLIC_API_URL=http://localhost:3001/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 RUN pnpm --filter @karaoke/public-web build
 
-FROM node:24-alpine AS runtime
+FROM node:24.19.0-alpine AS runtime
 
 ENV HOSTNAME=0.0.0.0
 ENV NODE_ENV=production

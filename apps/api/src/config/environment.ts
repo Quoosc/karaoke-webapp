@@ -1,5 +1,15 @@
-import { plainToInstance, Type } from 'class-transformer';
-import { IsIn, IsInt, IsString, IsUrl, Matches, Max, Min, validateSync } from 'class-validator';
+import { plainToInstance, Transform, Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsString,
+  IsUrl,
+  Matches,
+  Max,
+  Min,
+  validateSync,
+} from 'class-validator';
 
 export class EnvironmentVariables {
   @IsIn(['development', 'test', 'production'])
@@ -23,6 +33,29 @@ export class EnvironmentVariables {
 
   @IsUrl({ require_tld: false })
   PUBLIC_WEB_ORIGIN = 'http://localhost:3000';
+
+  @IsString()
+  @Matches(/^[A-Za-z_]+\/[A-Za-z_]+$/)
+  VENUE_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+  @IsString()
+  @Matches(/^[A-Za-z0-9._-]{1,80}$/)
+  SESSION_COOKIE_NAME = 'karaoke_session';
+
+  @IsBoolean()
+  @Transform(({ value }) => value === true || value === 'true')
+  SESSION_COOKIE_SECURE = false;
+
+  @IsIn(['strict', 'lax', 'none'])
+  SESSION_COOKIE_SAME_SITE = 'strict';
+
+  @IsString()
+  @Matches(/^[A-Za-z0-9._-]{1,80}$/)
+  CSRF_COOKIE_NAME = 'karaoke_csrf';
+
+  @IsString()
+  @Matches(/^X-[A-Za-z0-9-]{1,80}$/)
+  CSRF_HEADER_NAME = 'X-CSRF-Token';
 }
 
 export function validateEnvironment(configuration: Record<string, unknown>) {

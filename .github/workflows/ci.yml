@@ -11,6 +11,20 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: karaoke
+          POSTGRES_USER: karaoke
+          POSTGRES_PASSWORD: karaoke_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U karaoke -d karaoke"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Check out repository
@@ -19,7 +33,7 @@ jobs:
       - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .nvmrc
 
       - name: Enable pinned pnpm through Corepack
         run: |
@@ -45,7 +59,20 @@ jobs:
       - name: Generate Prisma Client
         run: pnpm db:generate
         env:
-          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          DATABASE_URL: postgresql://karaoke:karaoke_ci_password@localhost:5432/karaoke
+
+      - name: Deploy Prisma migration to clean PostgreSQL
+        run: pnpm --filter @karaoke/api exec prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://karaoke:karaoke_ci_password@localhost:5432/karaoke
+
+      - name: Run idempotent seed smoke test
+        run: pnpm db:seed
+        env:
+          DATABASE_URL: postgresql://karaoke:karaoke_ci_password@localhost:5432/karaoke
+          BOOTSTRAP_OWNER_USERNAME: owner
+          BOOTSTRAP_OWNER_DISPLAY_NAME: CI Owner
+          BOOTSTRAP_OWNER_PASSWORD: ci-bootstrap-password-123
 
       - name: Lint
         run: pnpm lint
@@ -55,6 +82,9 @@ jobs:
 
       - name: Test
         run: pnpm test
+        env:
+          DATABASE_URL: postgresql://karaoke:karaoke_ci_password@localhost:5432/karaoke
+          RUN_DB_INTEGRATION_TESTS: true
 
       - name: Build
         run: pnpm build

@@ -1,4 +1,4 @@
-FROM node:24-alpine AS base
+FROM node:24.19.0-alpine AS base
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -18,7 +18,7 @@ ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
 RUN pnpm --filter @karaoke/api db:generate && pnpm --filter @karaoke/api build
 RUN pnpm --filter @karaoke/api deploy --prod --no-optional /opt/api
 
-FROM node:24-alpine AS runtime
+FROM node:24.19.0-alpine AS runtime
 
 ENV NODE_ENV=production
 WORKDIR /app
