@@ -7,3 +7,716 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum Role {
+  OWNER
+  CASHIER
+
+  @@map("role_enum")
+}
+
+enum FeatureFlagKey {
+  DYNAMIC_BANK_QR_ENABLED
+  DISCOUNT_ENABLED
+  MEMBERSHIP_ENABLED
+  DEPOSIT_PAYMENT_ENABLED
+  SPLIT_PAYMENT_ENABLED
+
+  @@map("feature_flag_key_enum")
+}
+
+enum RoomType {
+  STANDARD
+  VIP
+
+  @@map("room_type_enum")
+}
+
+enum RoomState {
+  AVAILABLE
+  IN_USE
+  CLEANING
+  MAINTENANCE
+
+  @@map("room_state_enum")
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+
+  @@map("shift_status_enum")
+}
+
+enum SessionStatus {
+  ACTIVE
+  COMPLETED
+
+  @@map("session_status_enum")
+}
+
+enum SessionCompletionReason {
+  PAID
+  MERGED
+
+  @@map("session_completion_reason_enum")
+}
+
+enum SegmentEndedReason {
+  TRANSFER
+  MERGE
+  PAID
+
+  @@map("segment_ended_reason_enum")
+}
+
+enum StockPolicy {
+  BEER_SEALED_CASE
+  RETURN_UNOPENED_TO_MAIN
+  NON_RETURNABLE
+  NOT_TRACKED
+
+  @@map("stock_policy_enum")
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+
+  @@map("payment_method_enum")
+}
+
+enum InvoiceStatus {
+  PAID
+
+  @@map("invoice_status_enum")
+}
+
+enum GlobalStockLocation {
+  MAIN_STOCK
+  LOOSE_STOCK
+
+  @@map("global_stock_location_enum")
+}
+
+enum InventoryLocation {
+  MAIN_STOCK
+  ROOM_ALLOCATED
+  LOOSE_STOCK
+
+  @@map("inventory_location_enum")
+}
+
+enum InventoryMovementType {
+  PURCHASE_IN
+  ALLOCATE_TO_ROOM
+  RETURN_TO_MAIN
+  RETURN_TO_LOOSE
+  SALE
+  INTERNAL_USE
+  DAMAGE
+  LOSS
+  STOCKTAKE_ADJUSTMENT
+
+  @@map("inventory_movement_type_enum")
+}
+
+enum QuoteType {
+  ESTIMATE
+  CHECKOUT
+
+  @@map("quote_type_enum")
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+
+  @@map("idempotency_status_enum")
+}
+
+enum ActorType {
+  USER
+  SYSTEM
+
+  @@map("actor_type_enum")
+}
+
+model User {
+  id                String    @id @db.Uuid
+  username          String    @db.VarChar(80)
+  displayName       String    @map("display_name") @db.VarChar(120)
+  passwordHash      String    @map("password_hash")
+  role              Role
+  isActive          Boolean   @default(true) @map("is_active")
+  lockedAt          DateTime? @map("locked_at") @db.Timestamptz(3)
+  passwordChangedAt DateTime  @map("password_changed_at") @db.Timestamptz(3)
+  lastLoginAt       DateTime? @map("last_login_at") @db.Timestamptz(3)
+  version           Int       @default(1)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  authSessions          AuthSession[]
+  featureFlagsUpdated   FeatureFlag[]             @relation("FeatureFlagUpdatedBy")
+  surchargeRulesCreated SpecialDaySurchargeRule[] @relation("SurchargeCreatedBy")
+  surchargeRulesUpdated SpecialDaySurchargeRule[] @relation("SurchargeUpdatedBy")
+  shiftsOpened          Shift[]                   @relation("ShiftOpenedBy")
+  shiftsClosed          Shift[]                   @relation("ShiftClosedBy")
+  invoicesPaid          Invoice[]                 @relation("InvoicePaidBy")
+  inventoryMovements    InventoryMovement[]
+  invoicePrints         InvoicePrint[]
+  eventCursor           UserEventCursor?
+  auditLogs             AuditLog[]
+
+  @@index([username])
+  @@map("users")
+}
+
+model AuthSession {
+  id               String    @id @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  tokenHash        Bytes     @unique @map("token_hash")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt       DateTime  @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  ipHash           Bytes?    @map("ip_hash")
+  userAgentSummary String?   @map("user_agent_summary") @db.VarChar(255)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, expiresAt])
+  @@map("auth_sessions")
+}
+
+model FeatureFlag {
+  key             FeatureFlagKey @id
+  enabled         Boolean        @default(false)
+  config          Json?
+  version         Int            @default(1)
+  updatedByUserId String?        @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updatedByUser User? @relation("FeatureFlagUpdatedBy", fields: [updatedByUserId], references: [id])
+
+  @@map("feature_flags")
+}
+
+model SpecialDaySurchargeRule {
+  id              String   @id @db.Uuid
+  name            String   @db.VarChar(120)
+  startDate       DateTime @map("start_date") @db.Date
+  endDate         DateTime @map("end_date") @db.Date
+  rateBps         Int      @map("rate_bps")
+  priority        Int
+  isActive        Boolean  @default(true) @map("is_active")
+  version         Int      @default(1)
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdByUser User          @relation("SurchargeCreatedBy", fields: [createdByUserId], references: [id])
+  updatedByUser User?         @relation("SurchargeUpdatedBy", fields: [updatedByUserId], references: [id])
+  sessions      RoomSession[]
+
+  @@map("special_day_surcharge_rules")
+}
+
+model Room {
+  id                String    @id @db.Uuid
+  name              String    @db.VarChar(80)
+  roomType          RoomType  @map("room_type")
+  hourlyRateVnd     BigInt    @map("hourly_rate_vnd")
+  state             RoomState @default(AVAILABLE)
+  isActive          Boolean   @default(true) @map("is_active")
+  note              String?
+  cleaningStartedAt DateTime? @map("cleaning_started_at") @db.Timestamptz(3)
+  cleaningDueAt     DateTime? @map("cleaning_due_at") @db.Timestamptz(3)
+  version           Int       @default(1)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  defaultProducts RoomDefaultProduct[]
+  segments        RoomUsageSegment[]
+
+  @@map("rooms")
+}
+
+model RoomDefaultProduct {
+  roomId               String   @map("room_id") @db.Uuid
+  productId            String   @map("product_id") @db.Uuid
+  displayProductUnitId String   @map("display_product_unit_id") @db.Uuid
+  quantityBaseUnits    BigInt   @map("quantity_base_units")
+  sortOrder            Int      @default(0) @map("sort_order")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  room               Room        @relation(fields: [roomId], references: [id])
+  product            Product     @relation(fields: [productId], references: [id])
+  displayProductUnit ProductUnit @relation(fields: [displayProductUnitId], references: [id])
+
+  @@id([roomId, productId])
+  @@map("room_default_products")
+}
+
+model Shift {
+  id                   String      @id @db.Uuid
+  shiftNo              BigInt      @unique @default(autoincrement()) @map("shift_no")
+  status               ShiftStatus @default(OPEN)
+  businessDate         DateTime    @map("business_date") @db.Date
+  openedAt             DateTime    @map("opened_at") @db.Timestamptz(3)
+  openedByUserId       String      @map("opened_by_user_id") @db.Uuid
+  openingCashVnd       BigInt      @map("opening_cash_vnd")
+  closedAt             DateTime?   @map("closed_at") @db.Timestamptz(3)
+  closedByUserId       String?     @map("closed_by_user_id") @db.Uuid
+  cashInvoiceCount     Int?        @map("cash_invoice_count")
+  cashRevenueVnd       BigInt?     @map("cash_revenue_vnd")
+  transferInvoiceCount Int?        @map("transfer_invoice_count")
+  transferRevenueVnd   BigInt?     @map("transfer_revenue_vnd")
+  totalRevenueVnd      BigInt?     @map("total_revenue_vnd")
+  theoreticalCashVnd   BigInt?     @map("theoretical_cash_vnd")
+  actualCashVnd        BigInt?     @map("actual_cash_vnd")
+  cashVarianceVnd      BigInt?     @map("cash_variance_vnd")
+  version              Int         @default(1)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  openedByUser User          @relation("ShiftOpenedBy", fields: [openedByUserId], references: [id])
+  closedByUser User?         @relation("ShiftClosedBy", fields: [closedByUserId], references: [id])
+  sessions     RoomSession[]
+  invoices     Invoice[]
+
+  @@index([status])
+  @@index([businessDate, openedAt])
+  @@map("shifts")
+}
+
+model ProductCategory {
+  id        String   @id @db.Uuid
+  name      String   @db.VarChar(100)
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  products Product[]
+
+  @@map("product_categories")
+}
+
+model Unit {
+  id        String   @id @db.Uuid
+  code      String   @unique @db.VarChar(30)
+  name      String   @db.VarChar(60)
+  isActive  Boolean  @default(true) @map("is_active")
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  baseProducts Product[]     @relation("ProductBaseUnit")
+  productUnits ProductUnit[]
+
+  @@map("units")
+}
+
+model Product {
+  id                      String      @id @db.Uuid
+  sku                     String      @db.VarChar(60)
+  name                    String      @db.VarChar(160)
+  categoryId              String      @map("category_id") @db.Uuid
+  baseUnitId              String      @map("base_unit_id") @db.Uuid
+  salePricePerBaseUnitVnd BigInt      @map("sale_price_per_base_unit_vnd")
+  stockPolicy             StockPolicy @map("stock_policy")
+  isActive                Boolean     @default(true) @map("is_active")
+  version                 Int         @default(1)
+  createdAt               DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  category      ProductCategory       @relation(fields: [categoryId], references: [id])
+  baseUnit      Unit                  @relation("ProductBaseUnit", fields: [baseUnitId], references: [id])
+  units         ProductUnit[]
+  roomDefaults  RoomDefaultProduct[]
+  sessionItems  SessionItem[]
+  stockBalances StockBalance[]
+  sessionStocks SessionStockBalance[]
+  movements     InventoryMovement[]
+
+  @@map("products")
+}
+
+model ProductUnit {
+  id                String   @id @db.Uuid
+  productId         String   @map("product_id") @db.Uuid
+  unitId            String   @map("unit_id") @db.Uuid
+  factorToBase      BigInt   @map("factor_to_base")
+  isBase            Boolean  @default(false) @map("is_base")
+  canAllocateToRoom Boolean  @default(true) @map("can_allocate_to_room")
+  isSealedPackage   Boolean  @default(false) @map("is_sealed_package")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  product      Product              @relation(fields: [productId], references: [id])
+  unit         Unit                 @relation(fields: [unitId], references: [id])
+  roomDefaults RoomDefaultProduct[]
+
+  @@unique([productId, unitId])
+  @@map("product_units")
+}
+
+model RoomSession {
+  id                       String                   @id @db.Uuid
+  sessionNo                BigInt                   @unique @default(autoincrement()) @map("session_no")
+  shiftId                  String                   @map("shift_id") @db.Uuid
+  businessDate             DateTime                 @map("business_date") @db.Date
+  status                   SessionStatus            @default(ACTIVE)
+  completionReason         SessionCompletionReason? @map("completion_reason")
+  billingRootSessionId     String                   @map("billing_root_session_id") @db.Uuid
+  mergedIntoSessionId      String?                  @map("merged_into_session_id") @db.Uuid
+  openedAt                 DateTime                 @map("opened_at") @db.Timestamptz(3)
+  checkInAt                DateTime                 @map("check_in_at") @db.Timestamptz(3)
+  expectedEndAt            DateTime?                @map("expected_end_at") @db.Timestamptz(3)
+  checkoutTimeOriginal     DateTime?                @map("checkout_time_original") @db.Timestamptz(3)
+  checkoutTime             DateTime?                @map("checkout_time") @db.Timestamptz(3)
+  selectedPaymentMethod    PaymentMethod?           @map("selected_payment_method")
+  surchargeRuleId          String?                  @map("surcharge_rule_id") @db.Uuid
+  surchargeNameSnapshot    String?                  @map("surcharge_name_snapshot") @db.VarChar(120)
+  surchargeRateBpsSnapshot Int                      @default(0) @map("surcharge_rate_bps_snapshot")
+  completedAt              DateTime?                @map("completed_at") @db.Timestamptz(3)
+  version                  Int                      @default(1)
+  createdAt                DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shift            Shift                    @relation(fields: [shiftId], references: [id])
+  billingRoot      RoomSession              @relation("BillingRoot", fields: [billingRootSessionId], references: [id])
+  billingGroup     RoomSession[]            @relation("BillingRoot")
+  mergedInto       RoomSession?             @relation("MergedInto", fields: [mergedIntoSessionId], references: [id])
+  mergedSessions   RoomSession[]            @relation("MergedInto")
+  surchargeRule    SpecialDaySurchargeRule? @relation(fields: [surchargeRuleId], references: [id])
+  segments         RoomUsageSegment[]
+  items            SessionItem[]
+  quotes           SessionQuote[]
+  stockBalances    SessionStockBalance[]
+  invoiceLinks     InvoiceSessionLink[]
+  invoiceRoomLines InvoiceRoomLine[]
+  invoiceItemLines InvoiceItemLine[]
+  rootInvoice      Invoice?
+  inventoryFrom    InventoryMovement[]      @relation("InventoryFromSession")
+  inventoryTo      InventoryMovement[]      @relation("InventoryToSession")
+
+  @@index([shiftId, status])
+  @@index([billingRootSessionId])
+  @@index([businessDate])
+  @@map("room_sessions")
+}
+
+model RoomUsageSegment {
+  id                    String              @id @db.Uuid
+  sessionId             String              @map("session_id") @db.Uuid
+  sequenceNo            Int                 @map("sequence_no")
+  roomId                String              @map("room_id") @db.Uuid
+  roomNameSnapshot      String              @map("room_name_snapshot") @db.VarChar(80)
+  roomTypeSnapshot      RoomType            @map("room_type_snapshot")
+  hourlyRateVndSnapshot BigInt              @map("hourly_rate_vnd_snapshot")
+  startedAt             DateTime            @map("started_at") @db.Timestamptz(3)
+  endedAt               DateTime?           @map("ended_at") @db.Timestamptz(3)
+  endedReason           SegmentEndedReason? @map("ended_reason")
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  session          RoomSession       @relation(fields: [sessionId], references: [id])
+  room             Room              @relation(fields: [roomId], references: [id])
+  invoiceRoomLines InvoiceRoomLine[]
+
+  @@unique([sessionId, sequenceNo])
+  @@index([roomId])
+  @@map("room_usage_segments")
+}
+
+model SessionItem {
+  id                   String      @id @db.Uuid
+  sessionId            String      @map("session_id") @db.Uuid
+  productId            String      @map("product_id") @db.Uuid
+  productNameSnapshot  String      @map("product_name_snapshot") @db.VarChar(160)
+  baseUnitNameSnapshot String      @map("base_unit_name_snapshot") @db.VarChar(60)
+  unitPriceVndSnapshot BigInt      @map("unit_price_vnd_snapshot")
+  stockPolicySnapshot  StockPolicy @map("stock_policy_snapshot")
+  quantityBaseUnits    BigInt      @map("quantity_base_units")
+  isDefault            Boolean     @default(false) @map("is_default")
+  version              Int         @default(1)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  session          RoomSession       @relation(fields: [sessionId], references: [id])
+  product          Product           @relation(fields: [productId], references: [id])
+  invoiceItemLines InvoiceItemLine[]
+
+  @@index([sessionId, productId])
+  @@map("session_items")
+}
+
+model SessionQuote {
+  id                       String    @id @db.Uuid
+  billingRootSessionId     String    @map("billing_root_session_id") @db.Uuid
+  quoteType                QuoteType @map("quote_type")
+  cutoffAt                 DateTime  @map("cutoff_at") @db.Timestamptz(3)
+  roomSubtotalRawVnd       Decimal   @map("room_subtotal_raw_vnd") @db.Decimal(20, 6)
+  itemSubtotalRawVnd       Decimal   @map("item_subtotal_raw_vnd") @db.Decimal(20, 6)
+  surchargeRawVnd          Decimal   @map("surcharge_raw_vnd") @db.Decimal(20, 6)
+  discountRawVnd           Decimal   @default(0) @map("discount_raw_vnd") @db.Decimal(20, 6)
+  preRoundTotalRawVnd      Decimal   @map("pre_round_total_raw_vnd") @db.Decimal(20, 6)
+  roundingAdjustmentRawVnd Decimal   @map("rounding_adjustment_raw_vnd") @db.Decimal(20, 6)
+  finalTotalVnd            BigInt    @map("final_total_vnd")
+  calculationSnapshot      Json      @map("calculation_snapshot")
+  calculatedAt             DateTime  @map("calculated_at") @db.Timestamptz(3)
+  isCurrent                Boolean   @default(true) @map("is_current")
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  billingRoot RoomSession @relation(fields: [billingRootSessionId], references: [id])
+
+  @@index([billingRootSessionId, quoteType])
+  @@map("session_quotes")
+}
+
+model StockBalance {
+  productId         String              @map("product_id") @db.Uuid
+  location          GlobalStockLocation
+  quantityBaseUnits BigInt              @default(0) @map("quantity_base_units")
+  version           Int                 @default(1)
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  product Product @relation(fields: [productId], references: [id])
+
+  @@id([productId, location])
+  @@map("stock_balances")
+}
+
+model SessionStockBalance {
+  sessionId         String   @map("session_id") @db.Uuid
+  productId         String   @map("product_id") @db.Uuid
+  quantityBaseUnits BigInt   @default(0) @map("quantity_base_units")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  session RoomSession @relation(fields: [sessionId], references: [id])
+  product Product     @relation(fields: [productId], references: [id])
+
+  @@id([sessionId, productId])
+  @@map("session_stock_balances")
+}
+
+model InventoryMovement {
+  id                       String                @id @db.Uuid
+  movementNo               BigInt                @unique @default(autoincrement()) @map("movement_no")
+  movementType             InventoryMovementType @map("movement_type")
+  productId                String                @map("product_id") @db.Uuid
+  quantityBaseUnits        BigInt                @map("quantity_base_units")
+  fromLocation             InventoryLocation?    @map("from_location")
+  toLocation               InventoryLocation?    @map("to_location")
+  fromSessionId            String?               @map("from_session_id") @db.Uuid
+  toSessionId              String?               @map("to_session_id") @db.Uuid
+  invoiceId                String?               @map("invoice_id") @db.Uuid
+  requestId                String                @map("request_id") @db.Uuid
+  reason                   String?
+  sourceBalanceBefore      BigInt?               @map("source_balance_before")
+  sourceBalanceAfter       BigInt?               @map("source_balance_after")
+  destinationBalanceBefore BigInt?               @map("destination_balance_before")
+  destinationBalanceAfter  BigInt?               @map("destination_balance_after")
+  actorUserId              String?               @map("actor_user_id") @db.Uuid
+  occurredAt               DateTime              @map("occurred_at") @db.Timestamptz(3)
+  createdAt                DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  product     Product      @relation(fields: [productId], references: [id])
+  fromSession RoomSession? @relation("InventoryFromSession", fields: [fromSessionId], references: [id])
+  toSession   RoomSession? @relation("InventoryToSession", fields: [toSessionId], references: [id])
+  invoice     Invoice?     @relation(fields: [invoiceId], references: [id])
+  actorUser   User?        @relation(fields: [actorUserId], references: [id])
+
+  @@index([productId, occurredAt])
+  @@index([invoiceId])
+  @@index([requestId])
+  @@map("inventory_movements")
+}
+
+model Invoice {
+  id                       String        @id @db.Uuid
+  invoiceNo                BigInt        @unique @default(autoincrement()) @map("invoice_no")
+  invoiceCode              String        @unique @map("invoice_code") @db.VarChar(40)
+  billingRootSessionId     String        @unique @map("billing_root_session_id") @db.Uuid
+  shiftId                  String        @map("shift_id") @db.Uuid
+  businessDate             DateTime      @map("business_date") @db.Date
+  status                   InvoiceStatus @default(PAID)
+  paymentMethod            PaymentMethod @map("payment_method")
+  roomSubtotalRawVnd       Decimal       @map("room_subtotal_raw_vnd") @db.Decimal(20, 6)
+  itemSubtotalRawVnd       Decimal       @map("item_subtotal_raw_vnd") @db.Decimal(20, 6)
+  surchargeRateBpsSnapshot Int           @default(0) @map("surcharge_rate_bps_snapshot")
+  surchargeRawVnd          Decimal       @map("surcharge_raw_vnd") @db.Decimal(20, 6)
+  discountRawVnd           Decimal       @default(0) @map("discount_raw_vnd") @db.Decimal(20, 6)
+  preRoundTotalRawVnd      Decimal       @map("pre_round_total_raw_vnd") @db.Decimal(20, 6)
+  roundingAdjustmentRawVnd Decimal       @map("rounding_adjustment_raw_vnd") @db.Decimal(20, 6)
+  totalVnd                 BigInt        @map("total_vnd")
+  paidAt                   DateTime      @map("paid_at") @db.Timestamptz(3)
+  paidByUserId             String        @map("paid_by_user_id") @db.Uuid
+  requestId                String        @unique @map("request_id") @db.Uuid
+  createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  billingRoot  RoomSession          @relation(fields: [billingRootSessionId], references: [id])
+  shift        Shift                @relation(fields: [shiftId], references: [id])
+  paidBy       User                 @relation("InvoicePaidBy", fields: [paidByUserId], references: [id])
+  movements    InventoryMovement[]
+  sessionLinks InvoiceSessionLink[]
+  roomLines    InvoiceRoomLine[]
+  itemLines    InvoiceItemLine[]
+  prints       InvoicePrint[]
+
+  @@index([shiftId, paymentMethod, paidAt])
+  @@index([businessDate, paidAt])
+  @@map("invoices")
+}
+
+model InvoiceSessionLink {
+  invoiceId String @map("invoice_id") @db.Uuid
+  sessionId String @map("session_id") @db.Uuid
+
+  invoice Invoice     @relation(fields: [invoiceId], references: [id])
+  session RoomSession @relation(fields: [sessionId], references: [id])
+
+  @@id([invoiceId, sessionId])
+  @@map("invoice_session_links")
+}
+
+model InvoiceRoomLine {
+  id                    String   @id @db.Uuid
+  invoiceId             String   @map("invoice_id") @db.Uuid
+  sourceSessionId       String   @map("source_session_id") @db.Uuid
+  sourceSegmentId       String   @map("source_segment_id") @db.Uuid
+  sequenceNo            Int      @map("sequence_no")
+  roomNameSnapshot      String   @map("room_name_snapshot") @db.VarChar(80)
+  roomTypeSnapshot      RoomType @map("room_type_snapshot")
+  startedAt             DateTime @map("started_at") @db.Timestamptz(3)
+  endedAt               DateTime @map("ended_at") @db.Timestamptz(3)
+  billedMinutes         Int      @map("billed_minutes")
+  hourlyRateVndSnapshot BigInt   @map("hourly_rate_vnd_snapshot")
+  lineAmountRawVnd      Decimal  @map("line_amount_raw_vnd") @db.Decimal(20, 6)
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  invoice       Invoice          @relation(fields: [invoiceId], references: [id])
+  sourceSession RoomSession      @relation(fields: [sourceSessionId], references: [id])
+  sourceSegment RoomUsageSegment @relation(fields: [sourceSegmentId], references: [id])
+
+  @@map("invoice_room_lines")
+}
+
+model InvoiceItemLine {
+  id                   String   @id @db.Uuid
+  invoiceId            String   @map("invoice_id") @db.Uuid
+  sourceSessionId      String   @map("source_session_id") @db.Uuid
+  sourceSessionItemId  String   @map("source_session_item_id") @db.Uuid
+  productNameSnapshot  String   @map("product_name_snapshot") @db.VarChar(160)
+  baseUnitNameSnapshot String   @map("base_unit_name_snapshot") @db.VarChar(60)
+  quantityBaseUnits    BigInt   @map("quantity_base_units")
+  unitPriceVndSnapshot BigInt   @map("unit_price_vnd_snapshot")
+  lineAmountRawVnd     Decimal  @map("line_amount_raw_vnd") @db.Decimal(20, 6)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  invoice           Invoice     @relation(fields: [invoiceId], references: [id])
+  sourceSession     RoomSession @relation(fields: [sourceSessionId], references: [id])
+  sourceSessionItem SessionItem @relation(fields: [sourceSessionItemId], references: [id])
+
+  @@map("invoice_item_lines")
+}
+
+model InvoicePrint {
+  id              String   @id @db.Uuid
+  invoiceId       String   @map("invoice_id") @db.Uuid
+  printNumber     Int      @map("print_number")
+  printedAt       DateTime @map("printed_at") @db.Timestamptz(3)
+  printedByUserId String   @map("printed_by_user_id") @db.Uuid
+  isCopy          Boolean  @map("is_copy")
+  requestId       String   @unique @map("request_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  invoice       Invoice @relation(fields: [invoiceId], references: [id])
+  printedByUser User    @relation(fields: [printedByUserId], references: [id])
+
+  @@unique([invoiceId, printNumber])
+  @@map("invoice_prints")
+}
+
+model IdempotencyRecord {
+  id             String            @id @db.Uuid
+  scope          String            @db.VarChar(160)
+  idempotencyKey String            @map("idempotency_key") @db.VarChar(120)
+  requestHash    Bytes             @map("request_hash")
+  status         IdempotencyStatus @default(IN_PROGRESS)
+  responseStatus Int?              @map("response_status")
+  responseBody   Json?             @map("response_body")
+  resourceType   String?           @map("resource_type") @db.VarChar(80)
+  resourceId     String?           @map("resource_id") @db.Uuid
+  lockedUntil    DateTime          @map("locked_until") @db.Timestamptz(3)
+  expiresAt      DateTime          @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([scope, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model OutboxEvent {
+  sequenceNo       BigInt    @id @default(autoincrement()) @map("sequence_no")
+  eventId          String    @unique @map("event_id") @db.Uuid
+  eventType        String    @map("event_type") @db.VarChar(100)
+  aggregateType    String    @map("aggregate_type") @db.VarChar(80)
+  aggregateId      String    @map("aggregate_id") @db.Uuid
+  payload          Json
+  occurredAt       DateTime  @map("occurred_at") @db.Timestamptz(3)
+  publishedAt      DateTime? @map("published_at") @db.Timestamptz(3)
+  attemptCount     Int       @default(0) @map("attempt_count")
+  nextAttemptAt    DateTime? @map("next_attempt_at") @db.Timestamptz(3)
+  lastErrorSummary String?   @map("last_error_summary")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, nextAttemptAt, sequenceNo])
+  @@map("outbox_events")
+}
+
+model UserEventCursor {
+  userId                 String   @id @map("user_id") @db.Uuid
+  lastSeenOutboxSequence BigInt   @default(0) @map("last_seen_outbox_sequence")
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("user_event_cursors")
+}
+
+model AuditLog {
+  id          String    @id @db.Uuid
+  auditNo     BigInt    @unique @default(autoincrement()) @map("audit_no")
+  action      String    @db.VarChar(100)
+  actorType   ActorType @map("actor_type")
+  actorUserId String?   @map("actor_user_id") @db.Uuid
+  entityType  String    @map("entity_type") @db.VarChar(80)
+  entityId    String?   @map("entity_id") @db.Uuid
+  requestId   String?   @map("request_id") @db.Uuid
+  beforeData  Json?     @map("before_data")
+  afterData   Json?     @map("after_data")
+  metadata    Json
+  occurredAt  DateTime  @map("occurred_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actorUser User? @relation(fields: [actorUserId], references: [id])
+
+  @@index([entityType, entityId, occurredAt])
+  @@index([actorUserId, occurredAt])
+  @@index([requestId])
+  @@map("audit_logs")
+}
