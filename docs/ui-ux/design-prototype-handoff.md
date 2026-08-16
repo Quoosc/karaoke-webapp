@@ -1,0 +1,81 @@
+# Galileo AI/Figma design prototype handoff
+
+## Status
+
+- `UI_UX_BLUEPRINT: READY`
+- `CASHIER_FIGMA_DESIGN: IN_PROGRESS`
+
+Galileo AI/Figma is the current high-fidelity design workflow. The tool may change later without invalidating this handoff; canonical business/API/database documents remain the source of truth.
+
+## Product context
+
+Design the internal Counter Web for one karaoke venue with fewer than ten rooms. The operator needs to move from room map to session to payment quickly and safely. This is not a public booking product.
+
+## Users and environment
+
+- `CASHIER` is the active design persona for day-to-day room, shift, session, checkout, payment, cleaning, invoice, and read-only inventory work.
+- `OWNER` remains in the permission matrix for authorization traceability, but Owner Administration is `OUT_OF_SCOPE_FOR_CURRENT_CASHIER_DESIGN`.
+- Staff work at a desktop or tablet counter.
+- The network is normally connected; show reconnecting/recovery states without promising offline writes.
+- Backend authorization, money, stock, shift, invoice, and session rules are authoritative.
+
+## Full Cashier workflow to prototype
+
+1. Login, invalid/locked/expired session, forced password change, current account, change password, and logout.
+2. Mandatory Open Shift gate, current shift, opening cash edit before the first PAID invoice, and shift-not-open blocker.
+3. Room Map with `AVAILABLE`, `IN_USE`, `CLEANING`, and `MAINTENANCE` states.
+4. Open Room modal with server defaults and initial room allocation.
+5. Active Session POS with time, room segments, default products, item additions, quantity reduction, unused-item return, and exact estimate.
+6. Checkout start with immutable `checkout_time_original`; allowed effective-time adjustment before `PAID`.
+7. Transfer preserving the same session, items, stock, shift, and business date.
+8. Merge with surcharge-snapshot compatibility and no second stock movement.
+9. Payment method selection limited to `CASH` or `BANK_TRANSFER`, followed by irreversible Confirm Payment.
+10. Payment success, paid invoice detail, print/reprint, and room transition to `CLEANING`.
+11. Cleaning and manual `Dọn xong` completion to `AVAILABLE`.
+12. Current shift preview, blocker list, close-shift cash reconciliation, and transfer total calculated by the system.
+13. Read-only inventory balance; no purchase, adjustment, or movement-ledger controls for Cashier.
+
+## Required state variants
+
+Show loading, empty, validation error, permission denied, stale version/conflict, shift not open, reconnecting SSE, and successful command states. Include payment submitted/processing/success/failure and clear irreversible-action confirmation.
+
+## Functional constraints that must survive visual design
+
+- Exact VND and identity strings; no client-side floating point.
+- `business_date` comes from the shift and does not change at midnight.
+- Estimates do not create an invoice or start checkout.
+- Checkout records the immutable original time; after checkout, transfer, merge, and resume are forbidden.
+- Transfer keeps one session and its allocated stock; it does not create a new billing root or movement.
+- Merge requires compatible surcharge snapshots.
+- Final totals round up once to 1,000 VND.
+- Only cash or bank transfer is supported; mixed payment is not a design option.
+- Confirm Payment is irreversible and atomically produces the paid invoice, stock sale, session completion, and cleaning state.
+- No VAT, manual discount, VOID, refund, reversal, session cancellation, kitchen/bar notification, public booking, or offline mutation screens.
+
+## Exported-code reference policy
+
+Galileo/Figma exports may be used to inspect visual spacing, composition, tokens, and interaction reference. Exported code is not production implementation:
+
+- Do not copy generated components directly into `apps/counter-web`.
+- Do not add an export folder, fake API, mock business data, generated authentication, generated routing, or generated state manager to the production build.
+- Do not add exported code as a runtime dependency.
+- Reuse assets/icons only after origin and license review.
+- Rewrite production code cleanly in `apps/counter-web` using the repository's Vite, React, TypeScript, Tailwind CSS, TanStack Query, React Hook Form, Zod, and shared client/contract boundaries.
+
+## Questions before visual approval
+
+- What brand name and logo treatment should be used?
+- Which color direction, typography, icon family, density, and light/dark mode fit the counter environment?
+- Which desktop/tablet viewport sizes are acceptance targets?
+- How prominent should financial confirmation, conflict, and permission-denied surfaces be?
+- Which wording should be Vietnamese, English, or configurable?
+
+## Handoff acceptance checklist
+
+- The full Cashier workflow is represented without Owner Administration screens.
+- Role visibility does not imply client-side authorization.
+- Every critical action has confirmation and success/failure feedback.
+- State variants are represented without inventing endpoints or status values.
+- Money, time, stock, invoice, and shift states are legible at counter distance.
+- Keyboard focus, contrast, non-color status cues, and touch targets are addressed.
+- Open questions and unapproved visual decisions are documented with the prototype.

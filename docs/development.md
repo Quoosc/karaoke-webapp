@@ -1,13 +1,13 @@
-# Hướng dẫn phát triển
+# Development guide
 
-## Yêu cầu
+## Requirements
 
-- Node.js 24 LTS (bản patch mới nhất)
-- Corepack và pnpm 11.21.0
+- Node.js 24.19.0, locked by `.nvmrc` and the Docker/CI images
+- Corepack and pnpm 11.21.0
 - Git
-- Docker Engine/Desktop với Docker Compose v2
+- Docker Engine/Desktop with Docker Compose v2
 
-Kích hoạt package manager đã khóa:
+Activate the repository package manager:
 
 ```text
 corepack enable
@@ -15,9 +15,9 @@ corepack prepare pnpm@11.21.0 --activate
 pnpm install
 ```
 
-Sao chép `.env.example` thành `.env`; không commit file `.env`.
+Copy `.env.example` to `.env`; never commit `.env`.
 
-## Luồng local thông thường
+## Local development
 
 ```text
 pnpm compose:up
@@ -25,9 +25,9 @@ pnpm db:generate
 pnpm dev
 ```
 
-`pnpm dev` build các shared package trước, sau đó chạy song song API (`3001`), Counter Web (`5173`) và Public Web (`3000`). API chỉ healthy khi PostgreSQL sẵn sàng.
+`pnpm dev` builds shared packages, then runs API (`3001`), Counter Web (`5173`), and Public Web (`3000`). API health requires PostgreSQL. For acceptance, use Node 24.19.0; a different local Node version is only a baseline and is not final evidence.
 
-Chạy riêng một app:
+To run one app:
 
 ```text
 pnpm --filter @karaoke/api dev
@@ -35,7 +35,7 @@ pnpm --filter @karaoke/counter-web dev
 pnpm --filter @karaoke/public-web dev
 ```
 
-## Chất lượng và database
+## Quality commands
 
 ```text
 pnpm lint
@@ -43,17 +43,33 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm format:check
-
-pnpm db:generate
-pnpm db:migrate:dev
-pnpm db:studio
 ```
 
-Chỉ chạy `db:migrate:dev` khi có model nghiệp vụ thật. Phase 0 không có migration rỗng.
+## Migration, seed, and database tests
+
+Use the reviewed migration in CI/production-like environments:
+
+```text
+pnpm --filter @karaoke/api exec prisma migrate deploy
+pnpm --filter @karaoke/api exec prisma migrate status
+pnpm --filter @karaoke/api exec prisma validate
+pnpm db:generate
+pnpm db:seed
+```
+
+Use `pnpm db:migrate:dev` only when intentionally creating a new migration and reviewing the result. The seed requires `DATABASE_URL`, `BOOTSTRAP_OWNER_USERNAME`, `BOOTSTRAP_OWNER_DISPLAY_NAME`, and `BOOTSTRAP_OWNER_PASSWORD`. It is idempotent and creates only the bootstrap Owner and five disabled feature flags; it does not create rooms, products, prices, or opening inventory.
+
+Database integration tests are explicitly opt-in:
+
+```text
+RUN_DB_INTEGRATION_TESTS=true corepack pnpm --filter @karaoke/api test
+```
+
+The exact-value HTTP test route is mounted only when both `NODE_ENV=test` and `ENABLE_TEST_ONLY_ROUTES=true`; a production process always returns `404`. It is a test-only serialization probe, not a business API.
 
 ## Docker
 
-Database-only:
+Database only:
 
 ```text
 docker compose up -d postgres
@@ -68,17 +84,13 @@ docker compose --profile full up --build -d
 docker compose --profile full ps
 ```
 
-Caddy nghe tại `8080`: public web dùng host `localhost`, counter web dùng `counter.localhost`, API/Swagger dùng `api.localhost`. Ba app cũng map trực tiếp về các port local chuẩn.
+Caddy listens on `8080`: Public Web uses host `localhost`, Counter Web uses `counter.localhost`, and API/Swagger use `api.localhost`. Counter same-origin `/api/*` is proxied to API. The services also expose their direct local ports. If those ports are occupied, use a separate Compose project or stop the conflicting stack; do not silently claim an HTTP smoke test against the wrong service.
 
-## E2E được hoãn
+## Common issues
 
-Phase 0 chưa có luồng nghiệp vụ đủ giá trị để duy trì Playwright test. Khi có luồng đầu tiên, thêm `@playwright/test`, tạo `playwright.config.ts`, rồi chỉ cài browser cần dùng bằng `pnpm exec playwright install chromium`; không tải browser trong bootstrap này.
-
-## Xử lý lỗi thường gặp
-
-- `Unsupported engine`: xác nhận `node --version` là Node 24; không hạ `engines` để né lỗi.
-- `pnpm is not recognized`: chạy hai lệnh Corepack ở trên rồi mở terminal mới nếu cần.
-- Port `5432` bận: dừng PostgreSQL khác hoặc đặt `POSTGRES_PORT` trong `.env`, đồng thời cập nhật host port trong `DATABASE_URL`.
-- API health trả `503`: chạy `docker compose ps postgres`, xem log database và kiểm tra `DATABASE_URL`.
-- Prisma Client chưa tồn tại: chạy `pnpm db:generate` trước type-check/build API.
-- Docker build báo lockfile thay đổi: chạy `pnpm install` ở root và dùng đúng pnpm 11.21.0.
+- `Unsupported engine`: verify `node --version` is `24.19.0`; do not lower the engine constraint.
+- `pnpm is not recognized`: run the Corepack commands above in a new terminal.
+- Port `5432` is busy: stop the other PostgreSQL or set `POSTGRES_PORT` and update `DATABASE_URL`.
+- API health is `503`: inspect `docker compose ps postgres`, database logs, and `DATABASE_URL`.
+- Prisma Client is missing: run `pnpm db:generate`.
+- Docker reports a changed lockfile: run the root install with pnpm 11.21.0 and keep the single root lockfile.

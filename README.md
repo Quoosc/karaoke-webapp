@@ -1,15 +1,24 @@
 # Karaoke Webapp V3.3
 
-Nền tảng monorepo cho hệ thống quản lý và đặt phòng karaoke. Phase 0 cung cấp ba ứng dụng chạy được, PostgreSQL/Prisma, Docker, CI và các guardrail kiến trúc; chưa có tính năng nghiệp vụ.
+Monorepo foundation for an internal karaoke venue operations system. Phase 0, Phase 1, and Phase 2 are complete at the platform, contract, database, and backend-foundation level. Counter Web business UI has not been implemented.
 
-## Yêu cầu môi trường
+## Project status
 
-- Node.js 24 LTS
+- **Phase 0 - COMPLETE:** Node 24.19.0, pnpm 11, Docker Compose, Caddy, CI, and app/package scaffolds.
+- **Phase 1 - COMPLETE:** v3.3.1 business rules, relational design, OpenAPI, production baseline, and canonical DBML visualization.
+- **Phase 2 - COMPLETE:** PostgreSQL/Prisma migration, bootstrap seed, database invariants, NestJS/Fastify foundation, exact serialization, reliability primitives, and authenticated/replayable SSE foundation.
+- **Phase 2.5 - NEXT:** Counter Web UX/UI Blueprint is `UI_UX_BLUEPRINT: READY`; `CASHIER_FIGMA_DESIGN: IN_PROGRESS`.
+
+Full authentication use cases, cashier management, shift/room/session/catalog/inventory/checkout/payment/report endpoints, Counter Web business UI, public booking, and production deployment remain future scope. The current foundation is not a claim that the whole system is production-ready.
+
+## Requirements
+
+- Node.js 24.19.0 (see `.nvmrc`)
 - Corepack + pnpm 11.21.0
-- Docker và Docker Compose v2
+- Docker and Docker Compose v2
 - Git
 
-## Bắt đầu nhanh
+## Quick start
 
 ```text
 corepack enable
@@ -17,7 +26,7 @@ corepack prepare pnpm@11.21.0 --activate
 pnpm install
 ```
 
-Sao chép `.env.example` thành `.env`, sau đó:
+Copy `.env.example` to `.env`, then:
 
 ```text
 pnpm compose:up
@@ -25,7 +34,7 @@ pnpm db:generate
 pnpm dev
 ```
 
-| Thành phần  | URL local                             |
+| Component   | Local URL                             |
 | ----------- | ------------------------------------- |
 | Public Web  | `http://localhost:3000`               |
 | Counter Web | `http://localhost:5173`               |
@@ -33,8 +42,11 @@ pnpm dev
 | API health  | `http://localhost:3001/api/v1/health` |
 | Swagger     | `http://localhost:3001/docs`          |
 | PostgreSQL  | `localhost:5432`                      |
+| Caddy       | `http://localhost:8080`               |
 
-## Lệnh chính
+The default Compose command starts PostgreSQL only. Use `docker compose --profile full up --build -d` for the complete stack. Through Caddy, `localhost` serves Public Web, `counter.localhost` serves Counter Web, and `/api/*` is proxied to the API.
+
+## Main commands
 
 ```text
 pnpm lint
@@ -47,35 +59,35 @@ pnpm format:check
 pnpm db:generate
 pnpm db:migrate:dev
 pnpm db:studio
+pnpm db:seed
 
 pnpm compose:up
 pnpm compose:logs
 pnpm compose:down
 ```
 
-`pnpm db:migrate:dev` chỉ dùng sau khi thêm model thật và phải review migration. Phase 0 cố ý không tạo business schema/migration rỗng.
+Use `prisma migrate deploy` for CI/production-like databases. Use `db:migrate:dev` only when intentionally authoring and reviewing a new migration. Seed only creates the bootstrap Owner and five disabled feature flags; it does not invent rooms, products, prices, or opening inventory.
 
-## Cấu trúc
+## Repository layout
 
 ```text
 apps/
   api/          NestJS + Fastify + Prisma
-  counter-web/  Vite + React internal SPA
-  public-web/   Next.js public site
+  counter-web/  Vite + React internal SPA scaffold
+  public-web/   Next.js public site placeholder
 packages/
-  api-client/   API transport boundary; OpenAPI generation deferred
+  api-client/   Minimal API transport boundary
   contracts/    Selected shared contracts
   ui/           Shared neutral React primitives
   config/       TypeScript and ESLint configs
 docker/         App images and Caddy configuration
-docs/           Architecture and development notes
+docs/           Canonical contracts, architecture, roadmap, and UX/UI blueprint
 ```
 
-Xem [hướng dẫn phát triển](docs/development.md) để chạy từng app, dùng full Compose và xử lý lỗi. Các quyết định dữ liệu, bảo mật và module tương lai nằm trong [tài liệu kiến trúc](docs/architecture.md).
+See [development.md](docs/development.md) for migration, seed, integration-test, and Compose guidance. See [architecture.md](docs/architecture.md) for boundaries and data rules, [roadmap.md](docs/roadmap.md) for phase status, and [ui-ux/README.md](docs/ui-ux/README.md) for the Counter Web design handoff.
 
-## Ghi chú setup
+## Setup notes
 
-- Chỉ dùng root `pnpm-lock.yaml`; không chạy `npm install` hoặc `yarn` trong app.
-- API validate môi trường khi khởi động và cần PostgreSQL thật để health check trả `200`.
-- Compose mặc định chỉ chạy PostgreSQL. Dùng `docker compose --profile full up --build -d` để chạy toàn stack và Caddy ở port `8080`.
-- Nếu Node local không phải 24, cài đúng Node 24 LTS bằng trình quản lý phiên bản của hệ điều hành rồi kích hoạt lại Corepack.
+- Use only the root `pnpm-lock.yaml`; do not run `npm install` or `yarn` in an app.
+- API health requires a real PostgreSQL connection.
+- Do not place secrets in tracked files. Use `.env` locally and keep it ignored.

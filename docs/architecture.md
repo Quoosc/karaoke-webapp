@@ -1,41 +1,47 @@
-# Kiến trúc Karaoke Webapp
+# Karaoke Webapp architecture
 
-## Phạm vi Phase 0
+## Current status and scope
 
-Repository là một modular monolith dùng chung PostgreSQL. Phase 0 chỉ dựng nền tảng chạy được, không tạo model, migration hay module nghiệp vụ giả. Ba bề mặt triển khai là:
+This repository is a modular monolith backed by PostgreSQL. Phase 0 and Phase 1 are complete. Phase 2 has delivered the reviewed database and backend foundation; full business use cases remain Phase 3 work. Counter Web is still a Vite/React technical scaffold. The Counter Web UX/UI Blueprint in [ui-ux/](ui-ux/README.md) is design input, not implemented source UI.
 
-- `api`: NestJS/Fastify cung cấp REST, Swagger và health check.
-- `counter-web`: React SPA cho `OWNER` và `CASHIER`; không cần SSR.
-- `public-web`: Next.js App Router cho nội dung công khai cần SSR/SEO.
+The deployable surfaces are:
 
-Các package dùng chung phải nhỏ và có chủ đích. `contracts` chỉ chứa contract thật sự dùng chung; `api-client` là biên transport tối thiểu; `ui` chỉ nhận component trung lập đã được cả hai web dùng; `config` chứa cấu hình kỹ thuật.
+- `api`: NestJS/Fastify REST, Swagger, health, database access, security wiring, and foundation modules.
+- `counter-web`: internal React SPA for `OWNER` and `CASHIER`; no SSR requirement.
+- `public-web`: Next.js App Router placeholder for future public content and SEO.
 
-## Hướng phát triển backend
+Shared packages stay small and purposeful. `contracts` contains only genuinely shared types, `api-client` is a minimal transport boundary, `ui` contains neutral primitives, and `config` contains technical configuration.
 
-Các module dự kiến là `auth`, `staff`, `shifts`, `rooms`, `sessions`, `bookings`, `catalog`, `inventory`, `checkout`, `invoices`, `reports`, `audit` và `realtime-outbox`. Chỉ tạo module khi bắt đầu use case thật. Bên trong một module có thể tách `domain/`, `application/`, `infrastructure/` khi độ phức tạp cần đến; không tạo interface repository hoặc lớp chuyển tiếp chỉ để giống Clean Architecture.
+## Backend boundaries
 
-REST là giao diện đồng bộ. NestJS sinh OpenAPI; typed client sẽ được sinh từ specification khi contract nghiệp vụ đầu tiên ổn định. Việc chọn generator được hoãn để tránh khóa toolchain trước khi có input thật. SSE sau này truyền cập nhật vận hành; Transactional Outbox là nguồn sự kiện bền vững và PostgreSQL `LISTEN/NOTIFY` chỉ đánh thức publisher.
+Foundation modules currently present under `apps/api/src/modules/` are `auth`, `users`, `shifts`, `rooms`, `sessions`, `billing`, `invoices`, `catalog`, `inventory`, `reports`, `settings`, `events`, `audit`, `config`, and `infrastructure`. Their presence establishes boundaries and foundation wiring; it does not mean that every business command is implemented.
 
-## Quy tắc dữ liệu và nhất quán
+The backend is authoritative for money, inventory, shifts, invoices, room/session state, and authorization. Frontends render server state and submit API commands. They must not reimplement monetary calculations, inventory transitions, lock ordering, or authorization rules.
 
-- Tiền VND dùng `BIGINT` hoặc `NUMERIC(18,0)`, không dùng `float`/`double`. Giá trị `BIGINT` có thể được serialize thành chuỗi trong JSON.
-- Timestamp nghiệp vụ dùng `TIMESTAMPTZ`; ngày kinh doanh dùng `DATE`.
-- `JSONB` chỉ dành cho audit, metadata và Outbox; dữ liệu có cấu trúc cần cột/quan hệ rõ ràng.
-- PostgreSQL constraint là lớp bảo vệ cuối cùng. Migration phải được commit và review; production không dùng schema auto-sync.
-- Thanh toán, trừ tồn kho, chuyển phòng và chốt ca là transaction nguyên tử. Luồng cạnh tranh quan trọng có thể khóa hàng bằng `SELECT ... FOR UPDATE`.
-- Hóa đơn ở trạng thái `PAID` và invoice lines của nó là bất biến.
-- Thanh toán và public booking phải có `idempotency_key`.
-- Khi có schema nghiệp vụ, dùng partial unique index để giới hạn tối đa một ca `OPEN` và tối đa một session hoạt động trên một phòng.
-- Logic tiền, kho, ca, hóa đơn và phân quyền chỉ nằm ở backend.
+The next vertical slices are full authentication, staff/cashier management, shifts, rooms, sessions, catalog, inventory, checkout/payment, invoices, and reports. Public booking remains deferred. New domain/application/infrastructure layers are introduced only when a real use case needs them; speculative repository interfaces and pass-through abstractions are out of scope.
 
-Phase 0 không chuyển các quy tắc trên thành business table hoặc migration rỗng.
+## Database and consistency
 
-## Authentication và bảo mật dự kiến
+- VND money uses PostgreSQL `BIGINT` or exact `NUMERIC`; JavaScript `number` is not a safe representation for identity or money values.
+- Raw calculation snapshots use `numeric(20,6)` where the canonical design requires fractions.
+- Business timestamps use `TIMESTAMPTZ`; business dates use PostgreSQL `date` copied from the open shift.
+- JSONB is reserved for audit, metadata, and outbox payloads; structured operational data has columns and relations.
+- PostgreSQL constraints and triggers are the final invariant layer. Migrations are reviewed and deployed with `prisma migrate deploy`; production does not use schema auto-sync.
+- Payment, inventory, room transfer, merge, and shift close are intended to be atomic transactions when their business commands are implemented.
+- A `PAID` invoice and all invoice children are immutable. There is no VOID, refund, reversal, or session-cancellation entity/status.
 
-Authentication chưa được triển khai. Hướng mặc định là session nhân viên lưu PostgreSQL, cookie `HttpOnly`, `Secure`, `SameSite`, mật khẩu Argon2id, RBAC `OWNER`/`CASHIER`, CSRF cho request thay đổi dữ liệu, CORS theo allowlist, rate limit cho login/Public API và audit log cho thao tác nhạy cảm. Không chọn JWT mặc định nếu chưa có ADR mới.
+The global lock order is fixed by the canonical database design: **Idempotency -> Open Shift -> Rooms (UUID ASC) -> Billing roots/Sessions (UUID ASC) -> children -> global stock**. This order is a reliability contract, not a frontend concern.
 
-API hiện redaction header authorization/cookie trong log và giới hạn CORS bằng biến môi trường. Đây chưa phải là security implementation hoàn chỉnh.
+Inventory locations remain distinct: `MAIN_STOCK` and `LOOSE_STOCK` are global balances, while `ROOM_ALLOCATED` is held per original session. Transfer and merge preserve the same session/allocated stock and must not subtract stock twice.
 
-## Triển khai
+## Authentication and security status
 
-PostgreSQL 18 là nguồn dữ liệu chính. Compose mặc định chỉ khởi động database; profile `full` thêm ba app và Caddy. PostgreSQL chỉ map host port cho local development. Một cấu hình production sau này phải bỏ public port của PostgreSQL, quản lý secret bên ngoài repository và hoàn thiện TLS/domain.
+Phase 2 provides session lookup for SSE, Argon2id hashing in the bootstrap seed, security headers, CORS allowlisting, CSRF/header configuration, and log redaction. Full login, current-user, logout, password-change, cashier-management, and reset-password use cases are not complete. Do not describe the foundation as a complete authentication module.
+
+## Frontend boundary
+
+Counter Web is the internal operations surface for a single venue with fewer than ten rooms. The UX/UI artifacts are intentionally separate from React implementation. Galileo AI/Figma design and any exported code are visual references; Phase 3 production UI is coded cleanly in `apps/counter-web` against the canonical contracts. Public booking and public API are excluded from the current blueprint.
+
+## Deployment
+
+PostgreSQL 18 is the primary data store. Default Compose starts only PostgreSQL; the `full` profile adds API, both web apps, and Caddy. Caddy serves Counter Web on `counter.localhost`, Public Web on `localhost`, and proxies same-origin `/api/*` to the API. A future production configuration must remove the public PostgreSQL port, keep secrets outside the repository, and complete TLS/domain hardening.
