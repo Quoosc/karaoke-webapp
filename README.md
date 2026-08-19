@@ -4,12 +4,13 @@ Monorepo foundation for an internal karaoke venue operations system. Phase 0, Ph
 
 ## Project status
 
-- **Phase 0 - COMPLETE:** Node 24.19.0, pnpm 11, Docker Compose, Caddy, CI, and app/package scaffolds.
-- **Phase 1 - COMPLETE:** v3.3.1 business rules, relational design, OpenAPI, production baseline, and canonical DBML visualization.
-- **Phase 2 - COMPLETE:** PostgreSQL/Prisma migration, bootstrap seed, database invariants, NestJS/Fastify foundation, exact serialization, reliability primitives, and authenticated/replayable SSE foundation.
-- **Phase 2.5 - NEXT:** Counter Web UX/UI Blueprint is `UI_UX_BLUEPRINT: READY`; `CASHIER_FIGMA_DESIGN: IN_PROGRESS`.
+- **Phase 0 - IMPLEMENTED/TESTED:** Node 24.19.0, pnpm 11, Docker Compose, Caddy, CI, and app/package scaffolds.
+- **Phase 1 - CONTRACTED:** v3.3.1 business rules, relational design, OpenAPI, production baseline, and canonical DBML visualization.
+- **Phase 2 - IMPLEMENTED/TESTED:** PostgreSQL/Prisma migration, bootstrap seed, database invariants, NestJS/Fastify foundation, exact serialization, reliability primitives, and authenticated/replayable SSE foundation.
+- **Phase 2.5 - CONTRACTED/DESIGNED:** Internal API/role contract is frozen and Cashier/Owner functional UX is designed; production frontend is not implemented.
+- **Phase 3 - DOCUMENTED:** This is the next delivery phase: authenticated business backend slices against the frozen OpenAPI contract.
 
-Full authentication use cases, cashier management, shift/room/session/catalog/inventory/checkout/payment/report endpoints, Counter Web business UI, public booking, and production deployment remain future scope. The current foundation is not a claim that the whole system is production-ready.
+Full authentication use cases, cashier management, shift/room/session/catalog/inventory/checkout/payment/report controllers, Counter Web production UI, public booking, and production deployment remain future scope. An OpenAPI operation is `CONTRACTED`; it is not evidence that a controller exists.
 
 ## Requirements
 
@@ -81,10 +82,10 @@ packages/
   ui/           Shared neutral React primitives
   config/       TypeScript and ESLint configs
 docker/         App images and Caddy configuration
-docs/           Canonical contracts, architecture, roadmap, and UX/UI blueprint
+docs/           Documentation hub, canonical contracts, architecture, roadmap, and UX/UI blueprint
 ```
 
-See [development.md](docs/development.md) for migration, seed, integration-test, and Compose guidance. See [architecture.md](docs/architecture.md) for boundaries and data rules, [roadmap.md](docs/roadmap.md) for phase status, and [ui-ux/README.md](docs/ui-ux/README.md) for the Counter Web design handoff.
+Start with the [documentation hub](docs/README.md). Read [api-contract.md](docs/api-contract.md) before implementing an OpenAPI operation. The direct links remain available: [development.md](docs/development.md) for migration, seed, integration-test, and Compose guidance; [architecture.md](docs/architecture.md) for boundaries and data rules; [roadmap.md](docs/roadmap.md) for phase status; and [ui-ux/README.md](docs/ui-ux/README.md) for the Counter Web design handoff.
 
 ## Setup notes
 

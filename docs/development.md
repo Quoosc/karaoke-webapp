@@ -57,7 +57,7 @@ pnpm db:generate
 pnpm db:seed
 ```
 
-Use `pnpm db:migrate:dev` only when intentionally creating a new migration and reviewing the result. The seed requires `DATABASE_URL`, `BOOTSTRAP_OWNER_USERNAME`, `BOOTSTRAP_OWNER_DISPLAY_NAME`, and `BOOTSTRAP_OWNER_PASSWORD`. It is idempotent and creates only the bootstrap Owner and five disabled feature flags; it does not create rooms, products, prices, or opening inventory.
+Use `pnpm db:migrate:dev` only when intentionally creating a new migration and reviewing the result. The seed requires `DATABASE_URL`, `BOOTSTRAP_OWNER_USERNAME`, `BOOTSTRAP_OWNER_DISPLAY_NAME`, and `BOOTSTRAP_OWNER_PASSWORD`. It is idempotent and creates only the bootstrap Owner and five disabled feature flags; it does not create rooms, products, prices, or opening inventory. Rerunning seed does not rotate the password hash of an existing Owner.
 
 Database integration tests are explicitly opt-in:
 
@@ -66,6 +66,14 @@ RUN_DB_INTEGRATION_TESTS=true corepack pnpm --filter @karaoke/api test
 ```
 
 The exact-value HTTP test route is mounted only when both `NODE_ENV=test` and `ENABLE_TEST_ONLY_ROUTES=true`; a production process always returns `404`. It is a test-only serialization probe, not a business API.
+
+## Contract validation
+
+Before implementing a Phase 3 slice, read `docs/openapi-v1.yaml` and `docs/api-contract.md`. Validate that OpenAPI parses, local `$ref` values resolve, operation IDs are unique, login is the only public operation, every protected operation has explicit `x-roles`, and no schema uses `format: int64`. Run the repository Markdown-link audit and `pnpm format:check` after documentation changes.
+
+Use only the frozen evidence vocabulary: `DOCUMENTED`, `CONTRACTED`, `DESIGNED`, `IMPLEMENTED`, `TESTED`, `DEFERRED`, `OUT_OF_SCOPE`, and `BLOCKED`. OpenAPI presence means `CONTRACTED`; controller/service/test evidence is required for stronger statuses.
+
+Figma, Galileo, generated UI, HTML/CSS exports, and design-reference folders are Phase 4 visual inputs. Do not read them while implementing Phase 3 backend slices, and never derive API, database, role, or business rules from them.
 
 ## Docker
 

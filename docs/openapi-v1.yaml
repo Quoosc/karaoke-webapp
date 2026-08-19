@@ -1,53 +1,93 @@
 openapi: 3.1.0
 info:
   title: Karaoke Webapp Internal API
-  version: 1.0.0-internal-draft
+  version: 1.0.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
-  description: Phase 1 internal REST and SSE contract based on business specification v3.3 plus binding clarification
-    v3.3.1. Only authenticated OWNER/CASHIER operations are in scope. Public website, booking, OTP/CAPTCHA, public
-    lookup, and booking notifications are deferred until the internal system is complete. Every PostgreSQL bigint
-    and Prisma BigInt crosses the JSON boundary as a base-10 string; clients must not coerce these values to JavaScript
-    Number.
+  description:
+    Frozen internal REST and SSE contract for Phase 3 implementation, based on business specification
+    v3.3 plus the binding v3.3.1 appendix. Only explicitly classified OWNER/CASHIER operations are protected; login
+    is the sole public operation. Public website, booking, OTP/CAPTCHA, public lookup, and booking notifications are
+    deferred until the internal system is complete. Every PostgreSQL bigint and Prisma BigInt crosses the JSON boundary
+    as a base-10 string; clients must not coerce these values to JavaScript Number.
 servers:
-- url: /api/v1
-  description: Same-origin API through Caddy
+  - url: /api/v1
+    description: Same-origin API through Caddy
+x-contract-status: CONTRACTED
+x-implementation-target: Phase 3 business backend
 tags:
-- name: Auth
-  description: Authentication and current account session.
-- name: Users
-  description: Owner-managed cashier accounts.
-- name: Operations
-  description: Server-authoritative operational recovery state.
-- name: Shifts
-  description: Single open-shift lifecycle and cash reconciliation.
-- name: Rooms
-  description: Room configuration, map, cleaning, and maintenance.
-- name: Sessions
-  description: Room usage, products, transfer, merge, checkout, and payment.
-- name: Invoices
-  description: Immutable paid invoices and reprints.
-- name: Catalog
-  description: Products, categories, units, conversions, and prices.
-- name: Inventory
-  description: Stock balances and append-only movements.
-- name: Reports
-  description: Owner reporting grouped by business date.
-- name: Settings
-  description: Feature flags and special-day surcharge rules.
-- name: Events
-  description: Authenticated SSE and replay cursor.
-- name: Audit
-  description: Owner-visible append-only audit records.
+  - name: Auth
+    description: Authentication and current account session.
+  - name: Users
+    description: Owner-managed cashier accounts.
+  - name: Operations
+    description: Server-authoritative operational recovery state.
+  - name: Shifts
+    description: Single open-shift lifecycle and cash reconciliation.
+  - name: Rooms
+    description: Room configuration, map, cleaning, and maintenance.
+  - name: Sessions
+    description: Room usage, products, transfer, merge, checkout, and payment.
+  - name: Invoices
+    description: Immutable paid invoices and reprints.
+  - name: Catalog
+    description: Products, categories, units, conversions, and prices.
+  - name: Inventory
+    description: Stock balances and append-only movements.
+  - name: Reports
+    description: Owner reporting grouped by business date.
+  - name: Settings
+    description: Feature flags and special-day surcharge rules.
+  - name: Events
+    description: Authenticated SSE and replay cursor.
+  - name: Audit
+    description: Owner-visible append-only audit records.
 security:
-- sessionCookie: []
+  - sessionCookie: []
+x-security-classification:
+  publicOperations:
+    - login
+  protectedDefault: sessionCookie
+  rule: Every operation except login inherits sessionCookie security and declares x-roles explicitly.
+x-role-authority:
+  inheritance: false
+  OWNER: Administration, configuration, inventory administration, reporting, audit, and operational read access.
+  CASHIER: Shift, room-session, checkout, payment, cleaning, invoice printing, and operational read access.
+  rule: OWNER never inherits CASHIER commands merely because OWNER is the higher administrative role.
+x-csrf-protection:
+  appliesTo: Authenticated unsafe HTTP methods.
+  sessionCookie: karaoke_session
+  tokenCookie: karaoke_csrf
+  tokenHeader: X-CSRF-Token
+  sameOriginRequired: true
+  responseField: csrfToken
+x-idempotency-contract:
+  scope: Authenticated user, as defined by database-design-v1.md.
+  declarationRule: Idempotency-Key is required exactly when an operation declares the shared IdempotencyKey parameter.
+  replayRule: Same scope, key, and request hash returns the stored result; a different request hash is rejected.
+  naturalOrSessionLifecycleExceptions:
+    - login
+    - logout
+    - previewShiftClose
+    - updateEventCursor
+x-problem-details:
+  mediaType: application/problem+json
+  schema: '#/components/schemas/Problem'
+  standardProtectedResponses:
+    '401': '#/components/responses/Unauthorized'
+    '403': '#/components/responses/Forbidden'
+  applicationRule:
+    Every protected operation may return the standard 401/403 responses even when the operation repeats
+    only additional domain-specific responses.
+  rule: Error responses use the reusable Problem schema and only codes listed by x-error-codes.
 paths:
   /auth/login:
     post:
       tags:
-      - Auth
+        - Auth
       security: []
+      x-public: true
       operationId: login
       summary: Login
       requestBody:
@@ -72,8 +112,11 @@ paths:
   /auth/me:
     get:
       tags:
-      - Auth
+        - Auth
       operationId: getCurrentUser
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Current User
       responses:
         '200':
@@ -87,14 +130,19 @@ paths:
   /auth/logout:
     post:
       tags:
-      - Auth
+        - Auth
       operationId: logout
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Logout
       responses:
         '204':
           description: Session revoked.
         '409':
-          description: A user cannot log out through the application while a shift remains open.
+          description:
+            An operational CASHIER cannot log out through the application while the current shift remains
+            open. OWNER is not the shift operator and is not blocked by another user's open shift.
           content:
             application/problem+json:
               schema:
@@ -102,11 +150,14 @@ paths:
   /auth/change-password:
     post:
       tags:
-      - Auth
+        - Auth
       operationId: changeOwnPassword
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Change own password
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -115,8 +166,8 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - currentPassword
-              - newPassword
+                - currentPassword
+                - newPassword
               properties:
                 currentPassword:
                   type: string
@@ -136,11 +187,11 @@ paths:
   /users:
     get:
       tags:
-      - Users
+        - Users
       operationId: listUsers
       summary: List user accounts
       x-roles:
-      - OWNER
+        - OWNER
       responses:
         '200':
           description: Owner and cashier accounts; no credential material.
@@ -149,7 +200,7 @@ paths:
               schema:
                 type: object
                 required:
-                - data
+                  - data
                 properties:
                   data:
                     type: array
@@ -160,13 +211,13 @@ paths:
   /users/cashiers:
     post:
       tags:
-      - Users
+        - Users
       operationId: createCashier
       summary: Create cashier account
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -189,19 +240,19 @@ paths:
   /users/{userId}:
     patch:
       tags:
-      - Users
+        - Users
       operationId: updateCashier
       summary: Update or lock cashier account
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: userId
-        in: path
-        required: true
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - name: userId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -228,18 +279,18 @@ paths:
   /users/{userId}/reset-password:
     post:
       tags:
-      - Users
+        - Users
       operationId: resetCashierPassword
       summary: Reset cashier password
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: userId
-        in: path
-        required: true
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - name: userId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -248,7 +299,7 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - newPassword
+                - newPassword
               properties:
                 newPassword:
                   type: string
@@ -266,8 +317,11 @@ paths:
   /operations/bootstrap:
     get:
       tags:
-      - Operations
+        - Operations
       operationId: getOperationsBootstrap
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Operations Bootstrap
       description: Restores server-authoritative state after login, reload, or outage.
       responses:
@@ -282,8 +336,11 @@ paths:
   /shifts/current:
     get:
       tags:
-      - Shifts
+        - Shifts
       operationId: getCurrentShift
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Current Shift
       responses:
         '200':
@@ -293,27 +350,27 @@ paths:
               schema:
                 type: object
                 required:
-                - data
+                  - data
                 properties:
                   data:
                     oneOf:
-                    - $ref: '#/components/schemas/Shift'
-                    - type: 'null'
+                      - $ref: '#/components/schemas/Shift'
+                      - type: 'null'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /shifts:
     get:
       tags:
-      - Shifts
+        - Shifts
       operationId: listShifts
       summary: List Shifts
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/FromBusinessDate'
-      - $ref: '#/components/parameters/ToBusinessDate'
-      - $ref: '#/components/parameters/Cursor'
-      - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/FromBusinessDate'
+        - $ref: '#/components/parameters/ToBusinessDate'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
       responses:
         '200':
           description: Cursor-paginated shifts.
@@ -325,14 +382,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
-      - Shifts
+        - Shifts
       operationId: openShift
       summary: Open Shift
       x-roles:
-      - OWNER
-      - CASHIER
+        - CASHIER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -353,8 +409,10 @@ paths:
   /shifts/current/preview-close:
     post:
       tags:
-      - Shifts
+        - Shifts
       operationId: previewShiftClose
+      x-roles:
+        - CASHIER
       summary: Preview Shift Close
       responses:
         '200':
@@ -368,12 +426,14 @@ paths:
   /shifts/current/opening-cash:
     patch:
       tags:
-      - Shifts
+        - Shifts
       operationId: updateOpeningCash
+      x-roles:
+        - CASHIER
       summary: Update opening cash before first paid invoice
       parameters:
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -382,7 +442,7 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - openingCashVnd
+                - openingCashVnd
               properties:
                 openingCashVnd:
                   $ref: '#/components/schemas/MoneyVnd'
@@ -402,11 +462,13 @@ paths:
   /shifts/current/close:
     post:
       tags:
-      - Shifts
+        - Shifts
       operationId: closeShift
+      x-roles:
+        - CASHIER
       summary: Close Shift
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -427,13 +489,13 @@ paths:
   /shifts/{shiftId}:
     get:
       tags:
-      - Shifts
+        - Shifts
       operationId: getShift
       summary: Get Shift
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/ShiftId'
+        - $ref: '#/components/parameters/ShiftId'
       responses:
         '200':
           description: Shift and reconciliation snapshot.
@@ -446,15 +508,18 @@ paths:
   /rooms/map:
     get:
       tags:
-      - Rooms
+        - Rooms
       operationId: getRoomMap
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Room Map
       parameters:
-      - name: includeInactive
-        in: query
-        schema:
-          type: boolean
-          default: false
+        - name: includeInactive
+          in: query
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: Operational room cards calculated at server time.
@@ -463,8 +528,8 @@ paths:
               schema:
                 type: object
                 required:
-                - serverTime
-                - rooms
+                  - serverTime
+                  - rooms
                 properties:
                   serverTime:
                     $ref: '#/components/schemas/Timestamp'
@@ -477,8 +542,11 @@ paths:
   /rooms:
     get:
       tags:
-      - Rooms
+        - Rooms
       operationId: listRooms
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: List Rooms
       responses:
         '200':
@@ -488,7 +556,7 @@ paths:
               schema:
                 type: object
                 required:
-                - data
+                  - data
                 properties:
                   data:
                     type: array
@@ -498,13 +566,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
-      - Rooms
+        - Rooms
       operationId: createRoom
       summary: Create Room
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -525,11 +593,14 @@ paths:
   /rooms/{roomId}:
     get:
       tags:
-      - Rooms
+        - Rooms
       operationId: getRoom
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Room
       parameters:
-      - $ref: '#/components/parameters/RoomId'
+        - $ref: '#/components/parameters/RoomId'
       responses:
         '200':
           description: Room configuration.
@@ -541,15 +612,15 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       tags:
-      - Rooms
+        - Rooms
       operationId: updateRoom
       summary: Update Room
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/RoomId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RoomId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -572,15 +643,15 @@ paths:
   /rooms/{roomId}/maintenance:
     post:
       tags:
-      - Rooms
+        - Rooms
       operationId: setRoomMaintenance
       summary: Set Room Maintenance
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/RoomId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RoomId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -589,14 +660,14 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - enabled
+                - enabled
               properties:
                 enabled:
                   type: boolean
                 note:
                   type:
-                  - string
-                  - 'null'
+                    - string
+                    - 'null'
                   maxLength: 1000
       responses:
         '200':
@@ -612,13 +683,15 @@ paths:
   /rooms/{roomId}/cleaning/complete:
     post:
       tags:
-      - Rooms
+        - Rooms
       operationId: completeCleaning
+      x-roles:
+        - CASHIER
       summary: Complete Cleaning
       parameters:
-      - $ref: '#/components/parameters/RoomId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RoomId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: Room is available.
@@ -633,11 +706,13 @@ paths:
   /sessions/open:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: openRoomSession
+      x-roles:
+        - CASHIER
       summary: Open Room Session
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -658,11 +733,14 @@ paths:
   /sessions/{sessionId}:
     get:
       tags:
-      - Sessions
+        - Sessions
       operationId: getSession
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Session
       parameters:
-      - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/SessionId'
       responses:
         '200':
           description: Server-authoritative session and entire billing group.
@@ -675,13 +753,15 @@ paths:
   /sessions/{sessionId}/items:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: addSessionItem
+      x-roles:
+        - CASHIER
       summary: Add Session Item
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -702,14 +782,16 @@ paths:
   /sessions/{sessionId}/items/{itemId}:
     patch:
       tags:
-      - Sessions
+        - Sessions
       operationId: setSessionItemQuantity
+      x-roles:
+        - CASHIER
       summary: Set Session Item Quantity
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/ItemId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -732,11 +814,14 @@ paths:
   /sessions/{sessionId}/estimate:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: calculateEstimate
+      x-roles:
+        - CASHIER
       summary: Calculate Estimate
       parameters:
-      - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: Persisted estimate at current server time; no checkout or invoice is created.
@@ -749,13 +834,15 @@ paths:
   /sessions/{sessionId}/checkout:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: startCheckout
+      x-roles:
+        - CASHIER
       summary: Start Checkout
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: First call freezes checkout time; repeated calls return the existing checkout.
@@ -768,13 +855,15 @@ paths:
   /sessions/{sessionId}/time-adjustment:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: adjustSessionTime
+      x-roles:
+        - CASHIER
       summary: Adjust Session Time
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -797,13 +886,15 @@ paths:
   /sessions/{sessionId}/payment-method:
     put:
       tags:
-      - Sessions
+        - Sessions
       operationId: selectPaymentMethod
+      x-roles:
+        - CASHIER
       summary: Select Payment Method
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -812,7 +903,7 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - paymentMethod
+                - paymentMethod
               properties:
                 paymentMethod:
                   $ref: '#/components/schemas/PaymentMethod'
@@ -830,13 +921,15 @@ paths:
   /sessions/{sessionId}/transfer:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: transferSession
+      x-roles:
+        - CASHIER
       summary: Transfer Session
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -856,19 +949,22 @@ paths:
           $ref: '#/components/responses/VersionMismatch'
         '422':
           $ref: '#/components/responses/ValidationFailed'
-      description: Moves an active group to another available room without ending or recreating the session. It
+      description:
+        Moves an active group to another available room without ending or recreating the session. It
         preserves check-in, shift, business date, items, and allocated stock; only the room usage segment and price
         snapshot change. Rejected after checkout starts.
   /sessions/{sessionId}/merge:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: mergeSessions
+      x-roles:
+        - CASHIER
       summary: Merge Sessions
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -888,13 +984,16 @@ paths:
           $ref: '#/components/responses/VersionMismatch'
         '422':
           $ref: '#/components/responses/ValidationFailed'
-      description: Merges the source billing group into the target for one final invoice. Rejected if checkout has
+      description:
+        Merges the source billing group into the target for one final invoice. Rejected if checkout has
         started for either group or their surcharge snapshots differ.
   /sessions/{sessionId}/payment:
     post:
       tags:
-      - Sessions
+        - Sessions
       operationId: confirmPayment
+      x-roles:
+        - CASHIER
       summary: Confirm Payment
       description: 'Irreversible command. Recalculates from authoritative data and atomically
 
@@ -904,9 +1003,9 @@ paths:
 
         '
       parameters:
-      - $ref: '#/components/parameters/SessionId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -929,18 +1028,21 @@ paths:
   /invoices:
     get:
       tags:
-      - Invoices
+        - Invoices
       operationId: listInvoices
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: List Invoices
       parameters:
-      - $ref: '#/components/parameters/FromBusinessDate'
-      - $ref: '#/components/parameters/ToBusinessDate'
-      - name: paymentMethod
-        in: query
-        schema:
-          $ref: '#/components/schemas/PaymentMethod'
-      - $ref: '#/components/parameters/Cursor'
-      - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/FromBusinessDate'
+        - $ref: '#/components/parameters/ToBusinessDate'
+        - name: paymentMethod
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentMethod'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
       responses:
         '200':
           description: Cursor-paginated paid invoices.
@@ -953,11 +1055,14 @@ paths:
   /invoices/{invoiceId}:
     get:
       tags:
-      - Invoices
+        - Invoices
       operationId: getInvoice
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Invoice
       parameters:
-      - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/InvoiceId'
       responses:
         '200':
           description: Immutable invoice detail.
@@ -970,12 +1075,14 @@ paths:
   /invoices/{invoiceId}/print:
     post:
       tags:
-      - Invoices
+        - Invoices
       operationId: recordInvoicePrint
+      x-roles:
+        - CASHIER
       summary: Record Invoice Print
       parameters:
-      - $ref: '#/components/parameters/InvoiceId'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '201':
           description: Print job accepted/logged; invoice remains unchanged.
@@ -984,8 +1091,8 @@ paths:
               schema:
                 type: object
                 required:
-                - printNumber
-                - isCopy
+                  - printNumber
+                  - isCopy
                 properties:
                   printNumber:
                     type: integer
@@ -997,8 +1104,11 @@ paths:
   /categories:
     get:
       tags:
-      - Catalog
+        - Catalog
       operationId: listCategories
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: List Categories
       responses:
         '200':
@@ -1016,13 +1126,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
-      - Catalog
+        - Catalog
       operationId: createCategory
       summary: Create Category
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1043,19 +1153,19 @@ paths:
   /categories/{categoryId}:
     patch:
       tags:
-      - Catalog
+        - Catalog
       operationId: updateCategory
       summary: Update Category
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: categoryId
-        in: path
-        required: true
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1076,8 +1186,11 @@ paths:
   /units:
     get:
       tags:
-      - Catalog
+        - Catalog
       operationId: listUnits
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: List Units
       responses:
         '200':
@@ -1095,13 +1208,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
-      - Catalog
+        - Catalog
       operationId: createUnit
       summary: Create Unit
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1122,25 +1235,28 @@ paths:
   /products:
     get:
       tags:
-      - Catalog
+        - Catalog
       operationId: listProducts
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: List Products
       parameters:
-      - name: query
-        in: query
-        schema:
-          type: string
-          maxLength: 120
-      - name: categoryId
-        in: query
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - name: active
-        in: query
-        schema:
-          type: boolean
-      - $ref: '#/components/parameters/Cursor'
-      - $ref: '#/components/parameters/Limit'
+        - name: query
+          in: query
+          schema:
+            type: string
+            maxLength: 120
+        - name: categoryId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: active
+          in: query
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
       responses:
         '200':
           description: Cursor-paginated catalog.
@@ -1152,13 +1268,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
-      - Catalog
+        - Catalog
       operationId: createProduct
       summary: Create Product
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1179,11 +1295,14 @@ paths:
   /products/{productId}:
     get:
       tags:
-      - Catalog
+        - Catalog
       operationId: getProduct
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Get Product
       parameters:
-      - $ref: '#/components/parameters/ProductId'
+        - $ref: '#/components/parameters/ProductId'
       responses:
         '200':
           description: Product.
@@ -1195,15 +1314,15 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       tags:
-      - Catalog
+        - Catalog
       operationId: updateProduct
       summary: Update Product
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/ProductId'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ProductId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1226,18 +1345,21 @@ paths:
   /inventory/balances:
     get:
       tags:
-      - Inventory
+        - Inventory
       operationId: listInventoryBalances
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: List Inventory Balances
       parameters:
-      - name: productId
-        in: query
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - name: location
-        in: query
-        schema:
-          $ref: '#/components/schemas/InventoryLocation'
+        - name: productId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: location
+          in: query
+          schema:
+            $ref: '#/components/schemas/InventoryLocation'
       responses:
         '200':
           description: Main, room-allocated, and loose balances.
@@ -1255,13 +1377,13 @@ paths:
   /inventory/purchases:
     post:
       tags:
-      - Inventory
+        - Inventory
       operationId: recordPurchaseIn
       summary: Record Purchase In
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1282,13 +1404,13 @@ paths:
   /inventory/adjustments:
     post:
       tags:
-      - Inventory
+        - Inventory
       operationId: adjustInventory
       summary: Adjust Inventory
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1309,22 +1431,22 @@ paths:
   /inventory/movements:
     get:
       tags:
-      - Inventory
+        - Inventory
       operationId: listInventoryMovements
       summary: List Inventory Movements
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: productId
-        in: query
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - name: movementType
-        in: query
-        schema:
-          $ref: '#/components/schemas/InventoryMovementType'
-      - $ref: '#/components/parameters/Cursor'
-      - $ref: '#/components/parameters/Limit'
+        - name: productId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: movementType
+          in: query
+          schema:
+            $ref: '#/components/schemas/InventoryMovementType'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
       responses:
         '200':
           description: Cursor-paginated append-only ledger.
@@ -1337,18 +1459,18 @@ paths:
   /reports/revenue:
     get:
       tags:
-      - Reports
+        - Reports
       operationId: getRevenueReport
       summary: Get Revenue Report
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/FromBusinessDate'
-      - $ref: '#/components/parameters/ToBusinessDate'
-      - name: paymentMethod
-        in: query
-        schema:
-          $ref: '#/components/schemas/PaymentMethod'
+        - $ref: '#/components/parameters/FromBusinessDate'
+        - $ref: '#/components/parameters/ToBusinessDate'
+        - name: paymentMethod
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentMethod'
       responses:
         '200':
           description: Revenue grouped by business date, not timestamp calendar date.
@@ -1361,14 +1483,14 @@ paths:
   /reports/inventory:
     get:
       tags:
-      - Reports
+        - Reports
       operationId: getInventoryReport
       summary: Get Inventory Report
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/FromBusinessDate'
-      - $ref: '#/components/parameters/ToBusinessDate'
+        - $ref: '#/components/parameters/FromBusinessDate'
+        - $ref: '#/components/parameters/ToBusinessDate'
       responses:
         '200':
           description: Stock by location and movement categories.
@@ -1381,11 +1503,11 @@ paths:
   /settings/feature-flags:
     get:
       tags:
-      - Settings
+        - Settings
       operationId: listFeatureFlags
       summary: List Feature Flags
       x-roles:
-      - OWNER
+        - OWNER
       responses:
         '200':
           description: Feature flags and safe configuration.
@@ -1403,19 +1525,19 @@ paths:
   /settings/feature-flags/{key}:
     put:
       tags:
-      - Settings
+        - Settings
       operationId: updateFeatureFlag
       summary: Update Feature Flag
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: key
-        in: path
-        required: true
-        schema:
-          $ref: '#/components/schemas/FeatureFlagKey'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - name: key
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/FeatureFlagKey'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1424,7 +1546,7 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - enabled
+                - enabled
               properties:
                 enabled:
                   type: boolean
@@ -1447,11 +1569,11 @@ paths:
   /settings/surcharge-rules:
     get:
       tags:
-      - Settings
+        - Settings
       operationId: listSurchargeRules
       summary: List Surcharge Rules
       x-roles:
-      - OWNER
+        - OWNER
       responses:
         '200':
           description: Special-day surcharge rules.
@@ -1468,13 +1590,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags:
-      - Settings
+        - Settings
       operationId: createSurchargeRule
       summary: Create Surcharge Rule
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1495,19 +1617,19 @@ paths:
   /settings/surcharge-rules/{ruleId}:
     patch:
       tags:
-      - Settings
+        - Settings
       operationId: updateSurchargeRule
       summary: Update Surcharge Rule
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: ruleId
-        in: path
-        required: true
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1530,20 +1652,24 @@ paths:
   /events/stream:
     get:
       tags:
-      - Events
+        - Events
       operationId: streamEvents
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Stream Events
-      description: 'Authenticated SSE stream. Client sends `Last-Event-ID` on reconnect. SSE `id` is the outbox
+      description:
+        'Authenticated SSE stream. Client sends `Last-Event-ID` on reconnect. SSE `id` is the outbox
         sequence decimal string; payload contains stable `eventId` for deduplication. Delivery is at least once.
         The API sends `Content-Type: text/event-stream` and `Cache-Control: no-cache, no-transform`, plus a comment
         heartbeat every 15-30 seconds. Caddy must stream this route without response buffering.'
       parameters:
-      - name: Last-Event-ID
-        in: header
-        required: false
-        schema:
-          type: string
-          pattern: ^[0-9]+$
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema:
+            type: string
+            pattern: ^[0-9]+$
       responses:
         '200':
           description: text/event-stream containing EventEnvelope JSON in data fields.
@@ -1556,8 +1682,11 @@ paths:
   /events/seen:
     put:
       tags:
-      - Events
+        - Events
       operationId: updateEventCursor
+      x-roles:
+        - OWNER
+        - CASHIER
       summary: Update Event Cursor
       requestBody:
         required: true
@@ -1567,7 +1696,7 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - lastSeenSequence
+                - lastSeenSequence
               properties:
                 lastSeenSequence:
                   type: string
@@ -1583,40 +1712,40 @@ paths:
   /audit-logs:
     get:
       tags:
-      - Audit
+        - Audit
       operationId: listAuditLogs
       summary: List important audit events
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: action
-        in: query
-        schema:
-          type: string
-          maxLength: 100
-      - name: entityType
-        in: query
-        schema:
-          type: string
-          maxLength: 80
-      - name: entityId
-        in: query
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - name: actorUserId
-        in: query
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - name: from
-        in: query
-        schema:
-          $ref: '#/components/schemas/Timestamp'
-      - name: to
-        in: query
-        schema:
-          $ref: '#/components/schemas/Timestamp'
-      - $ref: '#/components/parameters/Cursor'
-      - $ref: '#/components/parameters/Limit'
+        - name: action
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: entityType
+          in: query
+          schema:
+            type: string
+            maxLength: 80
+        - name: entityId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: actorUserId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: from
+          in: query
+          schema:
+            $ref: '#/components/schemas/Timestamp'
+        - name: to
+          in: query
+          schema:
+            $ref: '#/components/schemas/Timestamp'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
       responses:
         '200':
           description: Cursor-paginated redacted audit records.
@@ -1629,21 +1758,22 @@ paths:
   /units/{unitId}:
     patch:
       tags:
-      - Catalog
+        - Catalog
       operationId: updateUnit
       summary: Update or deactivate a unit
-      description: Updates display metadata or deactivates the unit. Conversion factors already referenced by historical
+      description:
+        Updates display metadata or deactivates the unit. Conversion factors already referenced by historical
         operations are immutable; create a new product-unit conversion instead of rewriting history.
       x-roles:
-      - OWNER
+        - OWNER
       parameters:
-      - name: unitId
-        in: path
-        required: true
-        schema:
-          $ref: '#/components/schemas/Uuid'
-      - $ref: '#/components/parameters/IfMatch'
-      - $ref: '#/components/parameters/IdempotencyKey'
+        - name: unitId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1676,7 +1806,10 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: UUID supplied once per command and reused only for an identical retry.
+      description:
+        UUID supplied once per command within the authenticated-user scope and reused only for an identical
+        retry. The login/logout session lifecycle and explicitly documented natural-idempotency operations do not use
+        this header.
       schema:
         type: string
         format: uuid
@@ -1822,77 +1955,77 @@ components:
     Role:
       type: string
       enum:
-      - OWNER
-      - CASHIER
+        - OWNER
+        - CASHIER
     RoomType:
       type: string
       enum:
-      - STANDARD
-      - VIP
+        - STANDARD
+        - VIP
     RoomState:
       type: string
       enum:
-      - AVAILABLE
-      - IN_USE
-      - CLEANING
-      - MAINTENANCE
+        - AVAILABLE
+        - IN_USE
+        - CLEANING
+        - MAINTENANCE
     SessionStatus:
       type: string
       enum:
-      - ACTIVE
-      - COMPLETED
+        - ACTIVE
+        - COMPLETED
     ShiftStatus:
       type: string
       enum:
-      - OPEN
-      - CLOSED
+        - OPEN
+        - CLOSED
     PaymentMethod:
       type: string
       enum:
-      - CASH
-      - BANK_TRANSFER
+        - CASH
+        - BANK_TRANSFER
     InventoryLocation:
       type: string
       enum:
-      - MAIN_STOCK
-      - ROOM_ALLOCATED
-      - LOOSE_STOCK
+        - MAIN_STOCK
+        - ROOM_ALLOCATED
+        - LOOSE_STOCK
     InventoryMovementType:
       type: string
       enum:
-      - PURCHASE_IN
-      - ALLOCATE_TO_ROOM
-      - RETURN_TO_MAIN
-      - RETURN_TO_LOOSE
-      - SALE
-      - INTERNAL_USE
-      - DAMAGE
-      - LOSS
-      - STOCKTAKE_ADJUSTMENT
+        - PURCHASE_IN
+        - ALLOCATE_TO_ROOM
+        - RETURN_TO_MAIN
+        - RETURN_TO_LOOSE
+        - SALE
+        - INTERNAL_USE
+        - DAMAGE
+        - LOSS
+        - STOCKTAKE_ADJUSTMENT
     StockPolicy:
       type: string
       enum:
-      - BEER_SEALED_CASE
-      - RETURN_UNOPENED_TO_MAIN
-      - NON_RETURNABLE
-      - NOT_TRACKED
+        - BEER_SEALED_CASE
+        - RETURN_UNOPENED_TO_MAIN
+        - NON_RETURNABLE
+        - NOT_TRACKED
     FeatureFlagKey:
       type: string
       enum:
-      - DYNAMIC_BANK_QR_ENABLED
-      - DISCOUNT_ENABLED
-      - MEMBERSHIP_ENABLED
-      - DEPOSIT_PAYMENT_ENABLED
-      - SPLIT_PAYMENT_ENABLED
+        - DYNAMIC_BANK_QR_ENABLED
+        - DISCOUNT_ENABLED
+        - MEMBERSHIP_ENABLED
+        - DEPOSIT_PAYMENT_ENABLED
+        - SPLIT_PAYMENT_ENABLED
     Problem:
       type: object
       additionalProperties: false
       required:
-      - type
-      - title
-      - status
-      - code
-      - traceId
+        - type
+        - title
+        - status
+        - code
+        - traceId
       properties:
         type:
           type: string
@@ -1907,11 +2040,11 @@ components:
           type: string
           description: Stable application error code.
           examples:
-          - ROOM_UNAVAILABLE
+            - ROOM_UNAVAILABLE
         detail:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
         traceId:
           type: string
         fieldErrors:
@@ -1919,8 +2052,8 @@ components:
           items:
             type: object
             required:
-            - field
-            - code
+              - field
+              - code
             properties:
               field:
                 type: string
@@ -1930,17 +2063,17 @@ components:
                 type: string
         currentVersion:
           type:
-          - integer
-          - 'null'
+            - integer
+            - 'null'
           minimum: 1
     UserSummary:
       type: object
       additionalProperties: false
       required:
-      - id
-      - username
-      - displayName
-      - role
+        - id
+        - username
+        - displayName
+        - role
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -1954,14 +2087,14 @@ components:
       type: object
       additionalProperties: false
       required:
-      - id
-      - username
-      - displayName
-      - role
-      - active
-      - lockedAt
-      - lastLoginAt
-      - version
+        - id
+        - username
+        - displayName
+        - role
+        - active
+        - lockedAt
+        - lastLoginAt
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -1975,12 +2108,12 @@ components:
           type: boolean
         lockedAt:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         lastLoginAt:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         version:
           type: integer
           minimum: 1
@@ -1988,9 +2121,9 @@ components:
       type: object
       additionalProperties: false
       required:
-      - username
-      - displayName
-      - password
+        - username
+        - displayName
+        - password
       properties:
         username:
           type: string
@@ -2019,8 +2152,8 @@ components:
       type: object
       additionalProperties: false
       required:
-      - username
-      - password
+        - username
+        - password
       properties:
         username:
           type: string
@@ -2034,29 +2167,29 @@ components:
       type: object
       additionalProperties: false
       required:
-      - user
-      - currentShift
-      - csrfToken
+        - user
+        - currentShift
+        - csrfToken
       properties:
         user:
           $ref: '#/components/schemas/UserSummary'
         currentShift:
           oneOf:
-          - $ref: '#/components/schemas/ShiftSummary'
-          - type: 'null'
+            - $ref: '#/components/schemas/ShiftSummary'
+            - type: 'null'
         csrfToken:
           type: string
           description: Send as X-CSRF-Token on authenticated unsafe requests; never persist in local storage.
     ShiftSummary:
       type: object
       required:
-      - id
-      - shiftNo
-      - status
-      - businessDate
-      - openedAt
-      - openingCashVnd
-      - version
+        - id
+        - shiftNo
+        - status
+        - businessDate
+        - openedAt
+        - openingCashVnd
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2078,60 +2211,60 @@ components:
           minimum: 1
     Shift:
       allOf:
-      - $ref: '#/components/schemas/ShiftSummary'
-      - type: object
-        properties:
-          openedBy:
-            $ref: '#/components/schemas/UserSummary'
-          closedAt:
-            oneOf:
-            - $ref: '#/components/schemas/Timestamp'
-            - type: 'null'
-          closedBy:
-            oneOf:
-            - $ref: '#/components/schemas/UserSummary'
-            - type: 'null'
-          cashInvoiceCount:
-            type:
-            - integer
-            - 'null'
-            minimum: 0
-          cashRevenueVnd:
-            oneOf:
-            - $ref: '#/components/schemas/MoneyVnd'
-            - type: 'null'
-          transferInvoiceCount:
-            type:
-            - integer
-            - 'null'
-            minimum: 0
-          transferRevenueVnd:
-            oneOf:
-            - $ref: '#/components/schemas/MoneyVnd'
-            - type: 'null'
-          totalRevenueVnd:
-            oneOf:
-            - $ref: '#/components/schemas/MoneyVnd'
-            - type: 'null'
-          theoreticalCashVnd:
-            oneOf:
-            - $ref: '#/components/schemas/MoneyVnd'
-            - type: 'null'
-          actualCashVnd:
-            oneOf:
-            - $ref: '#/components/schemas/MoneyVnd'
-            - type: 'null'
-          cashVarianceVnd:
-            type:
-            - string
-            - 'null'
-            pattern: ^-?(0|[1-9][0-9]*)$
-            description: Signed base-10 integer encoded as a JSON string.
+        - $ref: '#/components/schemas/ShiftSummary'
+        - type: object
+          properties:
+            openedBy:
+              $ref: '#/components/schemas/UserSummary'
+            closedAt:
+              oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+            closedBy:
+              oneOf:
+                - $ref: '#/components/schemas/UserSummary'
+                - type: 'null'
+            cashInvoiceCount:
+              type:
+                - integer
+                - 'null'
+              minimum: 0
+            cashRevenueVnd:
+              oneOf:
+                - $ref: '#/components/schemas/MoneyVnd'
+                - type: 'null'
+            transferInvoiceCount:
+              type:
+                - integer
+                - 'null'
+              minimum: 0
+            transferRevenueVnd:
+              oneOf:
+                - $ref: '#/components/schemas/MoneyVnd'
+                - type: 'null'
+            totalRevenueVnd:
+              oneOf:
+                - $ref: '#/components/schemas/MoneyVnd'
+                - type: 'null'
+            theoreticalCashVnd:
+              oneOf:
+                - $ref: '#/components/schemas/MoneyVnd'
+                - type: 'null'
+            actualCashVnd:
+              oneOf:
+                - $ref: '#/components/schemas/MoneyVnd'
+                - type: 'null'
+            cashVarianceVnd:
+              type:
+                - string
+                - 'null'
+              pattern: ^-?(0|[1-9][0-9]*)$
+              description: Signed base-10 integer encoded as a JSON string.
     OpenShiftRequest:
       type: object
       additionalProperties: false
       required:
-      - openingCashVnd
+        - openingCashVnd
       properties:
         openingCashVnd:
           $ref: '#/components/schemas/MoneyVnd'
@@ -2139,14 +2272,14 @@ components:
       type: object
       additionalProperties: false
       required:
-      - shiftId
-      - cashInvoiceCount
-      - cashRevenueVnd
-      - transferInvoiceCount
-      - transferRevenueVnd
-      - totalRevenueVnd
-      - theoreticalCashVnd
-      - blockers
+        - shiftId
+        - cashInvoiceCount
+        - cashRevenueVnd
+        - transferInvoiceCount
+        - transferRevenueVnd
+        - totalRevenueVnd
+        - theoreticalCashVnd
+        - blockers
       properties:
         shiftId:
           $ref: '#/components/schemas/Uuid'
@@ -2169,29 +2302,29 @@ components:
           items:
             type: object
             required:
-            - code
+              - code
             properties:
               code:
                 type: string
                 enum:
-                - ACTIVE_SESSION
-                - ROOM_IN_USE
-                - CHECKOUT_AWAITING_PAYMENT
+                  - ACTIVE_SESSION
+                  - ROOM_IN_USE
+                  - CHECKOUT_AWAITING_PAYMENT
               roomId:
                 type:
-                - string
-                - 'null'
+                  - string
+                  - 'null'
                 format: uuid
               sessionId:
                 type:
-                - string
-                - 'null'
+                  - string
+                  - 'null'
                 format: uuid
     CloseShiftRequest:
       type: object
       additionalProperties: false
       required:
-      - actualCashVnd
+        - actualCashVnd
       properties:
         actualCashVnd:
           $ref: '#/components/schemas/MoneyVnd'
@@ -2199,14 +2332,14 @@ components:
       type: object
       additionalProperties: false
       required:
-      - id
-      - name
-      - roomType
-      - hourlyRateVnd
-      - state
-      - active
-      - version
-      - defaults
+        - id
+        - name
+        - roomType
+        - hourlyRateVnd
+        - state
+        - active
+        - version
+        - defaults
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2222,16 +2355,16 @@ components:
           type: boolean
         note:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
         cleaningStartedAt:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         cleaningDueAt:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         version:
           type: integer
           minimum: 1
@@ -2243,9 +2376,9 @@ components:
       type: object
       additionalProperties: false
       required:
-      - productId
-      - productUnitId
-      - quantity
+        - productId
+        - productUnitId
+        - quantity
       properties:
         productId:
           $ref: '#/components/schemas/Uuid'
@@ -2259,11 +2392,11 @@ components:
       type: object
       additionalProperties: false
       required:
-      - name
-      - roomType
-      - hourlyRateVnd
-      - active
-      - defaults
+        - name
+        - roomType
+        - hourlyRateVnd
+        - active
+        - defaults
       properties:
         name:
           type: string
@@ -2277,8 +2410,8 @@ components:
           type: boolean
         note:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           maxLength: 2000
         defaults:
           type: array
@@ -2289,35 +2422,35 @@ components:
       type: object
       additionalProperties: false
       required:
-      - room
-      - activeSession
-      - currentEstimate
-      - alerts
+        - room
+        - activeSession
+        - currentEstimate
+        - alerts
       properties:
         room:
           $ref: '#/components/schemas/Room'
         activeSession:
           oneOf:
-          - $ref: '#/components/schemas/SessionSummary'
-          - type: 'null'
+            - $ref: '#/components/schemas/SessionSummary'
+            - type: 'null'
         currentEstimate:
           oneOf:
-          - $ref: '#/components/schemas/BillQuote'
-          - type: 'null'
+            - $ref: '#/components/schemas/BillQuote'
+            - type: 'null'
         alerts:
           type: array
           items:
             type: string
             enum:
-            - CHECKOUT_AWAITING_PAYMENT
+              - CHECKOUT_AWAITING_PAYMENT
     OperationsBootstrap:
       type: object
       required:
-      - serverTime
-      - user
-      - currentShift
-      - rooms
-      - lastEventSequence
+        - serverTime
+        - user
+        - currentShift
+        - rooms
+        - lastEventSequence
       properties:
         serverTime:
           $ref: '#/components/schemas/Timestamp'
@@ -2325,8 +2458,8 @@ components:
           $ref: '#/components/schemas/UserSummary'
         currentShift:
           oneOf:
-          - $ref: '#/components/schemas/Shift'
-          - type: 'null'
+            - $ref: '#/components/schemas/Shift'
+            - type: 'null'
         rooms:
           type: array
           items:
@@ -2338,15 +2471,15 @@ components:
     SessionSummary:
       type: object
       required:
-      - id
-      - sessionNo
-      - billingRootSessionId
-      - status
-      - checkInAt
-      - expectedEndAt
-      - checkoutTimeOriginal
-      - checkoutTime
-      - version
+        - id
+        - sessionNo
+        - billingRootSessionId
+        - status
+        - checkInAt
+        - expectedEndAt
+        - checkoutTimeOriginal
+        - checkoutTime
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2362,31 +2495,31 @@ components:
           $ref: '#/components/schemas/Timestamp'
         expectedEndAt:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         checkoutTimeOriginal:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         checkoutTime:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
         version:
           type: integer
           minimum: 1
     RoomUsageSegment:
       type: object
       required:
-      - id
-      - sessionId
-      - sequenceNo
-      - roomId
-      - roomName
-      - roomType
-      - hourlyRateVnd
-      - startedAt
-      - endedAt
+        - id
+        - sessionId
+        - sequenceNo
+        - roomId
+        - roomName
+        - roomType
+        - hourlyRateVnd
+        - startedAt
+        - endedAt
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2407,21 +2540,21 @@ components:
           $ref: '#/components/schemas/Timestamp'
         endedAt:
           oneOf:
-          - $ref: '#/components/schemas/Timestamp'
-          - type: 'null'
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
     SessionItem:
       type: object
       required:
-      - id
-      - sourceSessionId
-      - productId
-      - productName
-      - baseUnitName
-      - unitPriceVnd
-      - stockPolicy
-      - quantityBaseUnits
-      - default
-      - version
+        - id
+        - sourceSessionId
+        - productId
+        - productName
+        - baseUnitName
+        - unitPriceVnd
+        - stockPolicy
+        - quantityBaseUnits
+        - default
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2449,11 +2582,11 @@ components:
     SessionDetail:
       type: object
       required:
-      - root
-      - sessions
-      - segments
-      - items
-      - quote
+        - root
+        - sessions
+        - segments
+        - items
+        - quote
       properties:
         root:
           $ref: '#/components/schemas/SessionSummary'
@@ -2471,30 +2604,30 @@ components:
             $ref: '#/components/schemas/SessionItem'
         quote:
           oneOf:
-          - $ref: '#/components/schemas/BillQuote'
-          - type: 'null'
+            - $ref: '#/components/schemas/BillQuote'
+            - type: 'null'
     OpenSessionRequest:
       type: object
       additionalProperties: false
       required:
-      - roomId
+        - roomId
       properties:
         roomId:
           $ref: '#/components/schemas/Uuid'
         checkInAt:
           allOf:
-          - $ref: '#/components/schemas/Timestamp'
+            - $ref: '#/components/schemas/Timestamp'
           description: Optional; defaults to server time and may be at most 30 minutes earlier.
         expectedEndAt:
           allOf:
-          - $ref: '#/components/schemas/Timestamp'
+            - $ref: '#/components/schemas/Timestamp'
     AddSessionItemRequest:
       type: object
       additionalProperties: false
       required:
-      - productId
-      - productUnitId
-      - quantity
+        - productId
+        - productUnitId
+        - quantity
       properties:
         productId:
           $ref: '#/components/schemas/Uuid'
@@ -2508,42 +2641,43 @@ components:
       type: object
       additionalProperties: false
       required:
-      - quantityBaseUnits
+        - quantityBaseUnits
       properties:
         quantityBaseUnits:
           type: string
-          description: Zero removes the mutable line after inventory disposition is committed. Non-negative base-10
+          description:
+            Zero removes the mutable line after inventory disposition is committed. Non-negative base-10
             integer encoded as a JSON string.
           pattern: ^(0|[1-9][0-9]*)$
         returnDisposition:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           enum:
-          - RETURN_TO_MAIN
-          - RETURN_TO_LOOSE
-          - null
+            - RETURN_TO_MAIN
+            - RETURN_TO_LOOSE
+            - null
           description: Required for decreases of tracked products and must match product policy.
     BillQuote:
       type: object
       required:
-      - type
-      - cutoffAt
-      - roomSubtotalRawVnd
-      - itemSubtotalRawVnd
-      - surchargeRateBps
-      - surchargeRawVnd
-      - discountRawVnd
-      - preRoundTotalRawVnd
-      - roundingAdjustmentRawVnd
-      - finalTotalVnd
-      - calculatedAt
+        - type
+        - cutoffAt
+        - roomSubtotalRawVnd
+        - itemSubtotalRawVnd
+        - surchargeRateBps
+        - surchargeRawVnd
+        - discountRawVnd
+        - preRoundTotalRawVnd
+        - roundingAdjustmentRawVnd
+        - finalTotalVnd
+        - calculatedAt
       properties:
         type:
           type: string
           enum:
-          - ESTIMATE
-          - CHECKOUT
+            - ESTIMATE
+            - CHECKOUT
         cutoffAt:
           $ref: '#/components/schemas/Timestamp'
         roomSubtotalRawVnd:
@@ -2568,16 +2702,16 @@ components:
     Checkout:
       type: object
       required:
-      - session
-      - paymentMethod
-      - quote
+        - session
+        - paymentMethod
+        - quote
       properties:
         session:
           $ref: '#/components/schemas/SessionSummary'
         paymentMethod:
           oneOf:
-          - $ref: '#/components/schemas/PaymentMethod'
-          - type: 'null'
+            - $ref: '#/components/schemas/PaymentMethod'
+            - type: 'null'
         quote:
           $ref: '#/components/schemas/BillQuote'
     AdjustTimeRequest:
@@ -2593,19 +2727,19 @@ components:
       type: object
       additionalProperties: false
       required:
-      - targetRoomId
+        - targetRoomId
       properties:
         targetRoomId:
           $ref: '#/components/schemas/Uuid'
         expectedEndAt:
           allOf:
-          - $ref: '#/components/schemas/Timestamp'
+            - $ref: '#/components/schemas/Timestamp'
     MergeSessionsRequest:
       type: object
       additionalProperties: false
       required:
-      - sourceSessionId
-      - sourceVersion
+        - sourceSessionId
+        - sourceVersion
       properties:
         sourceSessionId:
           $ref: '#/components/schemas/Uuid'
@@ -2614,20 +2748,20 @@ components:
           minimum: 1
         expectedEndAt:
           allOf:
-          - $ref: '#/components/schemas/Timestamp'
+            - $ref: '#/components/schemas/Timestamp'
     ConfirmPaymentRequest:
       type: object
       additionalProperties: false
       required:
-      - paymentMethod
-      - expectedTotalVnd
-      - confirmation
+        - paymentMethod
+        - expectedTotalVnd
+        - confirmation
       properties:
         paymentMethod:
           $ref: '#/components/schemas/PaymentMethod'
         expectedTotalVnd:
           allOf:
-          - $ref: '#/components/schemas/MoneyVnd'
+            - $ref: '#/components/schemas/MoneyVnd'
           description: Stale-screen guard only; server recalculates and rejects mismatch.
         confirmation:
           type: string
@@ -2636,26 +2770,26 @@ components:
       type: object
       additionalProperties: false
       required:
-      - id
-      - invoiceNo
-      - invoiceCode
-      - status
-      - billingRootSessionId
-      - shiftId
-      - businessDate
-      - paymentMethod
-      - roomSubtotalRawVnd
-      - itemSubtotalRawVnd
-      - surchargeRateBps
-      - surchargeRawVnd
-      - discountRawVnd
-      - preRoundTotalRawVnd
-      - roundingAdjustmentRawVnd
-      - totalVnd
-      - paidAt
-      - paidBy
-      - roomLines
-      - itemLines
+        - id
+        - invoiceNo
+        - invoiceCode
+        - status
+        - billingRootSessionId
+        - shiftId
+        - businessDate
+        - paymentMethod
+        - roomSubtotalRawVnd
+        - itemSubtotalRawVnd
+        - surchargeRateBps
+        - surchargeRawVnd
+        - discountRawVnd
+        - preRoundTotalRawVnd
+        - roundingAdjustmentRawVnd
+        - totalVnd
+        - paidAt
+        - paidBy
+        - roomLines
+        - itemLines
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2709,13 +2843,13 @@ components:
     InvoiceRoomLine:
       type: object
       required:
-      - roomName
-      - roomType
-      - startedAt
-      - endedAt
-      - billedMinutes
-      - hourlyRateVnd
-      - amountRawVnd
+        - roomName
+        - roomType
+        - startedAt
+        - endedAt
+        - billedMinutes
+        - hourlyRateVnd
+        - amountRawVnd
       properties:
         roomName:
           type: string
@@ -2735,11 +2869,11 @@ components:
     InvoiceItemLine:
       type: object
       required:
-      - productName
-      - baseUnitName
-      - quantityBaseUnits
-      - unitPriceVnd
-      - amountRawVnd
+        - productName
+        - baseUnitName
+        - quantityBaseUnits
+        - unitPriceVnd
+        - amountRawVnd
       properties:
         productName:
           type: string
@@ -2756,10 +2890,10 @@ components:
     ProductCategory:
       type: object
       required:
-      - id
-      - name
-      - active
-      - version
+        - id
+        - name
+        - active
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2774,8 +2908,8 @@ components:
       type: object
       additionalProperties: false
       required:
-      - name
-      - active
+        - name
+        - active
       properties:
         name:
           type: string
@@ -2786,11 +2920,11 @@ components:
     Unit:
       type: object
       required:
-      - id
-      - code
-      - name
-      - active
-      - version
+        - id
+        - code
+        - name
+        - active
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2807,9 +2941,9 @@ components:
       type: object
       additionalProperties: false
       required:
-      - code
-      - name
-      - active
+        - code
+        - name
+        - active
       properties:
         code:
           type: string
@@ -2824,14 +2958,14 @@ components:
     ProductUnit:
       type: object
       required:
-      - id
-      - unitId
-      - unitName
-      - factorToBase
-      - base
-      - canAllocateToRoom
-      - sealedPackage
-      - active
+        - id
+        - unitId
+        - unitName
+        - factorToBase
+        - base
+        - canAllocateToRoom
+        - sealedPackage
+        - active
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2854,16 +2988,16 @@ components:
     Product:
       type: object
       required:
-      - id
-      - sku
-      - name
-      - categoryId
-      - baseUnitId
-      - salePricePerBaseUnitVnd
-      - stockPolicy
-      - active
-      - units
-      - version
+        - id
+        - sku
+        - name
+        - categoryId
+        - baseUnitId
+        - salePricePerBaseUnitVnd
+        - stockPolicy
+        - active
+        - units
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -2892,14 +3026,14 @@ components:
       type: object
       additionalProperties: false
       required:
-      - sku
-      - name
-      - categoryId
-      - baseUnitId
-      - salePricePerBaseUnitVnd
-      - stockPolicy
-      - active
-      - units
+        - sku
+        - name
+        - categoryId
+        - baseUnitId
+        - salePricePerBaseUnitVnd
+        - stockPolicy
+        - active
+        - units
       properties:
         sku:
           type: string
@@ -2926,12 +3060,12 @@ components:
           items:
             type: object
             required:
-            - unitId
-            - factorToBase
-            - base
-            - canAllocateToRoom
-            - sealedPackage
-            - active
+              - unitId
+              - factorToBase
+              - base
+              - canAllocateToRoom
+              - sealedPackage
+              - active
             properties:
               unitId:
                 $ref: '#/components/schemas/Uuid'
@@ -2950,12 +3084,12 @@ components:
     InventoryBalanceView:
       type: object
       required:
-      - productId
-      - productName
-      - baseUnitName
-      - mainStockBaseUnits
-      - roomAllocatedBaseUnits
-      - looseStockBaseUnits
+        - productId
+        - productName
+        - baseUnitName
+        - mainStockBaseUnits
+        - roomAllocatedBaseUnits
+        - looseStockBaseUnits
       properties:
         productId:
           $ref: '#/components/schemas/Uuid'
@@ -2977,24 +3111,24 @@ components:
           description: Non-negative base-10 integer encoded as a JSON string.
         sealedPackagesAvailable:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           pattern: ^(0|[1-9][0-9]*)$
           description: Non-negative base-10 integer encoded as a JSON string.
         sealedPackageSize:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           pattern: ^[1-9][0-9]*$
           description: Positive base-10 integer encoded as a JSON string.
     PurchaseStockRequest:
       type: object
       additionalProperties: false
       required:
-      - productId
-      - productUnitId
-      - quantity
-      - reason
+        - productId
+        - productUnitId
+        - quantity
+        - reason
       properties:
         productId:
           $ref: '#/components/schemas/Uuid'
@@ -3012,29 +3146,30 @@ components:
       type: object
       additionalProperties: false
       required:
-      - productId
-      - location
-      - movementType
-      - quantityBaseUnits
-      - reason
+        - productId
+        - location
+        - movementType
+        - quantityBaseUnits
+        - reason
       properties:
         productId:
           $ref: '#/components/schemas/Uuid'
         location:
           type: string
           enum:
-          - MAIN_STOCK
-          - LOOSE_STOCK
+            - MAIN_STOCK
+            - LOOSE_STOCK
         movementType:
           type: string
           enum:
-          - INTERNAL_USE
-          - DAMAGE
-          - LOSS
-          - STOCKTAKE_ADJUSTMENT
+            - INTERNAL_USE
+            - DAMAGE
+            - LOSS
+            - STOCKTAKE_ADJUSTMENT
         quantityBaseUnits:
           type: string
-          description: Positive for outbound types; signed delta for stocktake adjustment. Signed base-10 integer
+          description:
+            Positive for outbound types; signed delta for stocktake adjustment. Signed base-10 integer
             encoded as a JSON string.
           pattern: ^-?(0|[1-9][0-9]*)$
         reason:
@@ -3044,12 +3179,12 @@ components:
     InventoryMovement:
       type: object
       required:
-      - id
-      - movementNo
-      - movementType
-      - productId
-      - quantityBaseUnits
-      - occurredAt
+        - id
+        - movementNo
+        - movementType
+        - productId
+        - quantityBaseUnits
+        - occurredAt
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -3067,25 +3202,25 @@ components:
           description: Positive base-10 integer encoded as a JSON string.
         fromLocation:
           oneOf:
-          - $ref: '#/components/schemas/InventoryLocation'
-          - type: 'null'
+            - $ref: '#/components/schemas/InventoryLocation'
+            - type: 'null'
         toLocation:
           oneOf:
-          - $ref: '#/components/schemas/InventoryLocation'
-          - type: 'null'
+            - $ref: '#/components/schemas/InventoryLocation'
+            - type: 'null'
         reason:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
         occurredAt:
           $ref: '#/components/schemas/Timestamp'
     FeatureFlag:
       type: object
       required:
-      - key
-      - enabled
-      - config
-      - version
+        - key
+        - enabled
+        - config
+        - version
       properties:
         key:
           $ref: '#/components/schemas/FeatureFlagKey'
@@ -3100,14 +3235,14 @@ components:
     SurchargeRule:
       type: object
       required:
-      - id
-      - name
-      - startDate
-      - endDate
-      - rateBps
-      - priority
-      - active
-      - version
+        - id
+        - name
+        - startDate
+        - endDate
+        - rateBps
+        - priority
+        - active
+        - version
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -3133,12 +3268,12 @@ components:
       type: object
       additionalProperties: false
       required:
-      - name
-      - startDate
-      - endDate
-      - rateBps
-      - priority
-      - active
+        - name
+        - startDate
+        - endDate
+        - rateBps
+        - priority
+        - active
       properties:
         name:
           type: string
@@ -3161,11 +3296,11 @@ components:
     EventEnvelope:
       type: object
       required:
-      - sequence
-      - eventId
-      - type
-      - occurredAt
-      - data
+        - sequence
+        - eventId
+        - type
+        - occurredAt
+        - data
       properties:
         sequence:
           type: string
@@ -3176,31 +3311,31 @@ components:
         type:
           type: string
           enum:
-          - ROOM_STATE_CHANGED
-          - SESSION_UPDATED
-          - SHIFT_UPDATED
-          - INVENTORY_UPDATED
+            - ROOM_STATE_CHANGED
+            - SESSION_UPDATED
+            - SHIFT_UPDATED
+            - INVENTORY_UPDATED
         occurredAt:
           $ref: '#/components/schemas/Timestamp'
         data:
           oneOf:
-          - $ref: '#/components/schemas/RoomStateChangedEventData'
-          - $ref: '#/components/schemas/SessionUpdatedEventData'
-          - $ref: '#/components/schemas/ShiftUpdatedEventData'
-          - $ref: '#/components/schemas/InventoryUpdatedEventData'
+            - $ref: '#/components/schemas/RoomStateChangedEventData'
+            - $ref: '#/components/schemas/SessionUpdatedEventData'
+            - $ref: '#/components/schemas/ShiftUpdatedEventData'
+            - $ref: '#/components/schemas/InventoryUpdatedEventData'
     AuditLog:
       type: object
       additionalProperties: false
       required:
-      - id
-      - auditNo
-      - action
-      - actorType
-      - entityType
-      - entityId
-      - requestId
-      - occurredAt
-      - metadata
+        - id
+        - auditNo
+        - action
+        - actorType
+        - entityType
+        - entityId
+        - requestId
+        - occurredAt
+        - metadata
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -3213,33 +3348,33 @@ components:
         actorType:
           type: string
           enum:
-          - USER
-          - SYSTEM
+            - USER
+            - SYSTEM
         actor:
           oneOf:
-          - $ref: '#/components/schemas/UserSummary'
-          - type: 'null'
+            - $ref: '#/components/schemas/UserSummary'
+            - type: 'null'
         entityType:
           type: string
         entityId:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           format: uuid
         requestId:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           format: uuid
         beforeData:
           type:
-          - object
-          - 'null'
+            - object
+            - 'null'
           additionalProperties: true
         afterData:
           type:
-          - object
-          - 'null'
+            - object
+            - 'null'
           additionalProperties: true
         metadata:
           type: object
@@ -3249,16 +3384,16 @@ components:
     RevenueReport:
       type: object
       required:
-      - fromBusinessDate
-      - toBusinessDate
-      - totalRevenueVnd
-      - roomRevenueRawVnd
-      - itemRevenueRawVnd
-      - surchargeRevenueRawVnd
-      - cashRevenueVnd
-      - transferRevenueVnd
-      - invoiceCount
-      - byBusinessDate
+        - fromBusinessDate
+        - toBusinessDate
+        - totalRevenueVnd
+        - roomRevenueRawVnd
+        - itemRevenueRawVnd
+        - surchargeRevenueRawVnd
+        - cashRevenueVnd
+        - transferRevenueVnd
+        - invoiceCount
+        - byBusinessDate
       properties:
         fromBusinessDate:
           type: string
@@ -3286,9 +3421,9 @@ components:
           items:
             type: object
             required:
-            - businessDate
-            - totalRevenueVnd
-            - invoiceCount
+              - businessDate
+              - totalRevenueVnd
+              - invoiceCount
             properties:
               businessDate:
                 type: string
@@ -3301,17 +3436,17 @@ components:
     PageMeta:
       type: object
       required:
-      - nextCursor
+        - nextCursor
       properties:
         nextCursor:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
     ShiftPage:
       type: object
       required:
-      - data
-      - page
+        - data
+        - page
       properties:
         data:
           type: array
@@ -3322,8 +3457,8 @@ components:
     InvoicePage:
       type: object
       required:
-      - data
-      - page
+        - data
+        - page
       properties:
         data:
           type: array
@@ -3334,8 +3469,8 @@ components:
     ProductPage:
       type: object
       required:
-      - data
-      - page
+        - data
+        - page
       properties:
         data:
           type: array
@@ -3346,8 +3481,8 @@ components:
     InventoryMovementPage:
       type: object
       required:
-      - data
-      - page
+        - data
+        - page
       properties:
         data:
           type: array
@@ -3358,8 +3493,8 @@ components:
     AuditLogPage:
       type: object
       required:
-      - data
-      - page
+        - data
+        - page
       properties:
         data:
           type: array
@@ -3371,9 +3506,9 @@ components:
       type: object
       additionalProperties: false
       required:
-      - roomId
-      - state
-      - version
+        - roomId
+        - state
+        - version
       properties:
         roomId:
           $ref: '#/components/schemas/Uuid'
@@ -3386,15 +3521,15 @@ components:
       type: object
       additionalProperties: false
       required:
-      - sessionId
-      - version
+        - sessionId
+        - version
       properties:
         sessionId:
           $ref: '#/components/schemas/Uuid'
         roomId:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           format: uuid
         version:
           type: integer
@@ -3403,9 +3538,9 @@ components:
       type: object
       additionalProperties: false
       required:
-      - shiftId
-      - status
-      - version
+        - shiftId
+        - status
+        - version
       properties:
         shiftId:
           $ref: '#/components/schemas/Uuid'
@@ -3418,32 +3553,32 @@ components:
       type: object
       additionalProperties: false
       required:
-      - productId
+        - productId
       properties:
         productId:
           $ref: '#/components/schemas/Uuid'
         movementId:
           type:
-          - string
-          - 'null'
+            - string
+            - 'null'
           format: uuid
     InventoryReportProduct:
       type: object
       additionalProperties: false
       required:
-      - productId
-      - productName
-      - baseUnitName
-      - soldBaseUnits
-      - returnedToMainBaseUnits
-      - returnedToLooseBaseUnits
-      - internalUseBaseUnits
-      - damageBaseUnits
-      - lossBaseUnits
-      - stocktakeNetBaseUnits
-      - mainStockBaseUnits
-      - roomAllocatedBaseUnits
-      - looseStockBaseUnits
+        - productId
+        - productName
+        - baseUnitName
+        - soldBaseUnits
+        - returnedToMainBaseUnits
+        - returnedToLooseBaseUnits
+        - internalUseBaseUnits
+        - damageBaseUnits
+        - lossBaseUnits
+        - stocktakeNetBaseUnits
+        - mainStockBaseUnits
+        - roomAllocatedBaseUnits
+        - looseStockBaseUnits
       properties:
         productId:
           $ref: '#/components/schemas/Uuid'
@@ -3495,10 +3630,10 @@ components:
       type: object
       additionalProperties: false
       required:
-      - fromBusinessDate
-      - toBusinessDate
-      - topSellingProducts
-      - products
+        - fromBusinessDate
+        - toBusinessDate
+        - topSellingProducts
+        - products
       properties:
         fromBusinessDate:
           type: string
@@ -3516,66 +3651,69 @@ components:
           items:
             $ref: '#/components/schemas/InventoryReportProduct'
 x-error-codes:
+  generic:
+    - REQUEST_FAILED
+    - INTERNAL_ERROR
   authentication:
-  - AUTH_REQUIRED
-  - INVALID_CREDENTIALS
-  - ACCOUNT_LOCKED
-  - OPEN_SHIFT_LOGOUT_BLOCKED
-  - FORBIDDEN
+    - AUTH_REQUIRED
+    - INVALID_CREDENTIALS
+    - ACCOUNT_LOCKED
+    - OPEN_SHIFT_LOGOUT_BLOCKED
+    - FORBIDDEN
   concurrency:
-  - VERSION_MISMATCH
-  - IDEMPOTENCY_KEY_REUSED
-  - REQUEST_IN_PROGRESS
-  - CONCURRENT_MODIFICATION
+    - VERSION_MISMATCH
+    - IDEMPOTENCY_KEY_REUSED
+    - REQUEST_IN_PROGRESS
+    - CONCURRENT_MODIFICATION
   shifts:
-  - SHIFT_ALREADY_OPEN
-  - SHIFT_NOT_OPEN
-  - SHIFT_ALREADY_CLOSED
-  - OPENING_CASH_LOCKED
-  - ACTIVE_SESSIONS_BLOCK_SHIFT_CLOSE
+    - SHIFT_ALREADY_OPEN
+    - SHIFT_NOT_OPEN
+    - SHIFT_ALREADY_CLOSED
+    - OPENING_CASH_LOCKED
+    - ACTIVE_SESSIONS_BLOCK_SHIFT_CLOSE
   rooms_and_sessions:
-  - ROOM_UNAVAILABLE
-  - ROOM_NOT_AVAILABLE
-  - ROOM_IN_MAINTENANCE
-  - ROOM_CLEANING
-  - SESSION_NOT_ACTIVE
-  - CHECK_IN_IN_FUTURE
-  - CHECK_IN_TOO_EARLY
-  - CHECK_IN_BEFORE_PREVIOUS_SESSION_END
-  - CHECKOUT_NOT_STARTED
-  - CHECKOUT_TIME_OUT_OF_RANGE
-  - CHECKOUT_TIME_IN_FUTURE
-  - NEGATIVE_SESSION_DURATION
-  - INVALID_MERGE_TARGET
-  - ALREADY_PAID
-  - TOTAL_CHANGED
-  - CHECKOUT_ALREADY_STARTED
-  - SURCHARGE_SNAPSHOT_MISMATCH
+    - ROOM_UNAVAILABLE
+    - ROOM_NOT_AVAILABLE
+    - ROOM_IN_MAINTENANCE
+    - ROOM_CLEANING
+    - SESSION_NOT_ACTIVE
+    - CHECK_IN_IN_FUTURE
+    - CHECK_IN_TOO_EARLY
+    - CHECK_IN_BEFORE_PREVIOUS_SESSION_END
+    - CHECKOUT_NOT_STARTED
+    - CHECKOUT_TIME_OUT_OF_RANGE
+    - CHECKOUT_TIME_IN_FUTURE
+    - NEGATIVE_SESSION_DURATION
+    - INVALID_MERGE_TARGET
+    - ALREADY_PAID
+    - TOTAL_CHANGED
+    - CHECKOUT_ALREADY_STARTED
+    - SURCHARGE_SNAPSHOT_MISMATCH
   inventory:
-  - INSUFFICIENT_STOCK
-  - INVALID_PRODUCT_UNIT
-  - INVALID_RETURN_DISPOSITION
-  - LOOSE_STOCK_NOT_ALLOCATABLE
-  - STOCK_BALANCE_WOULD_BE_NEGATIVE
+    - INSUFFICIENT_STOCK
+    - INVALID_PRODUCT_UNIT
+    - INVALID_RETURN_DISPOSITION
+    - LOOSE_STOCK_NOT_ALLOCATABLE
+    - STOCK_BALANCE_WOULD_BE_NEGATIVE
 x-contract-rules:
-- All command timestamps are decided or validated against server time.
-- All non-safe commands require Idempotency-Key.
-- Authenticated unsafe methods require same-origin Origin validation and an application CSRF token; the session
-  cookie is HttpOnly, Secure in production, and SameSite=Strict.
-- Mutable aggregates return a strong ETag derived from version; versioned mutations require If-Match.
-- Clients never send shiftId, businessDate, prices, surcharge rates, calculated line amounts, or invoice status.
-- Internal errors use RFC 9457 application/problem+json with stable code and traceId.
-- Payment is irreversible and has no update/delete/void/refund/reversal endpoint.
-- Cash variance is stored as actual minus theoretical cash; no explanation or statement text is accepted or stored
-  by the application.
-- The first checkout stores immutable checkout_time_original and the initial effective checkout_time. Allowed pre-PAID
-  edits never replace the original timestamp.
-- Transfer and merge are rejected once checkout_time_original is present; the session cannot resume after checkout
-  begins.
-- There is no room-session cancellation endpoint or status. Room failures use transfer within the same session,
-  and even short use remains billable.
-- Payment is irreversible and has no update, delete, VOID, refund, or reversal endpoint for OWNER or CASHIER.
-- Public website and booking endpoints are absent from internal v1 and will be designed after the internal system
-  is complete.
-- Every database bigint/Prisma BigInt is serialized in JSON as a signed, non-negative, or positive base-10 decimal
-  string according to its domain; clients must never coerce it to JavaScript Number.
+  - All command timestamps are decided or validated against server time.
+  - Idempotency-Key is required only on operations that explicitly reference the shared IdempotencyKey parameter. Its
+    scope and replay behavior are defined by x-idempotency-contract; no client may infer idempotency for another command.
+  - Authenticated unsafe methods require same-origin Origin validation and an application CSRF token; the session
+    cookie is HttpOnly, Secure in production, and SameSite=Strict.
+  - Mutable aggregates return a strong ETag derived from version; versioned mutations require If-Match.
+  - Clients never send shiftId, businessDate, prices, surcharge rates, calculated line amounts, or invoice status.
+  - Internal errors use RFC 9457 application/problem+json with stable code and traceId.
+  - Cash variance is stored as actual minus theoretical cash; no explanation or statement text is accepted or stored
+    by the application.
+  - The first checkout stores immutable checkout_time_original and the initial effective checkout_time. Allowed pre-PAID
+    edits never replace the original timestamp.
+  - Transfer and merge are rejected once checkout_time_original is present; the session cannot resume after checkout
+    begins.
+  - There is no room-session cancellation endpoint or status. Room failures use transfer within the same session,
+    and even short use remains billable.
+  - Payment is irreversible and has no update, delete, VOID, refund, or reversal endpoint for OWNER or CASHIER.
+  - Public website and booking endpoints are absent from internal v1 and will be designed after the internal system
+    is complete.
+  - Every database bigint/Prisma BigInt is serialized in JSON as a signed, non-negative, or positive base-10 decimal
+    string according to its domain; clients must never coerce it to JavaScript Number.

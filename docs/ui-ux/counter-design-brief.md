@@ -6,7 +6,7 @@ Counter Web is an internal operations surface for a single karaoke venue with fe
 
 ## Users and environment
 
-- `OWNER`: operates the venue and manages staff, rooms, catalog, inventory, settings, reports, and audit visibility.
+- `OWNER`: supervises operations and administers staff, rooms, catalog/pricing, inventory, settings, reports, and audit; OWNER does not operate the Cashier shift/room/payment flow.
 - `CASHIER`: operates the current shift, rooms, sessions, checkout, and payment actions allowed by backend policy.
 - Device target: desktop first, tablet usable; keyboard and touch targets must both be practical.
 - Network: normal connected operation. Network failure shows recovery/reconnect state; the UI never promises offline mutations.
@@ -37,11 +37,11 @@ The following are deliberately not chosen by the repository:
 - Target viewport widths and tablet breakpoint.
 - Visual language for financial confirmation, conflict, warning, and permission denial.
 
-## Cashier design scope
+## Cashier and Owner design scope
 
 The current design stream covers the complete Cashier workflow: login/authentication states, mandatory Open Shift gate, Room Map, Open Room, Active Session POS, unused-item reduction/return, estimate, checkout-time adjustment before `PAID`, transfer, merge, payment method, irreversible payment confirmation, paid invoice/print, cleaning, current-shift close/reconciliation, read-only inventory balance, and account/password/logout states.
 
-Owner Administration is retained in the permission matrix for authorization traceability, but its screens are `OUT_OF_SCOPE_FOR_CURRENT_CASHIER_DESIGN` and belong to a future Owner design stream. Cashier controls must not provide staff management, room/catalog CRUD, inventory writes or movement ledger access, reports, settings, surcharge management, audit log, or shift history.
+Owner Administration is `DESIGNED` as a separate supervisory stream: staff management, room/catalog/pricing configuration, inventory writes and movement ledger, reports, settings, surcharge management, audit, and shift history. Cashier controls must not expose those OWNER commands. Conversely, OWNER screens must not expose opening cash, open/close shift, room/session mutations, payment, cleaning completion, or invoice-print commands reserved for CASHIER.
 
 ## Design guardrails
 

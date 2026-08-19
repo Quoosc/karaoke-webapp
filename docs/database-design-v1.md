@@ -1,13 +1,17 @@
 # Karaoke Webapp — Internal Database Design v1
 
-**Status:** Internal scope locked for Phase 1 review
+**Status:** `CONTRACTED` internal relational design for Phase 3 implementation
 **Business baseline:** Specification v3.3 plus binding clarification v3.3.1 dated 12/08/2026
 **Target stack:** PostgreSQL 18.4, Prisma ORM 7, NestJS modular monolith
 **Scope:** Internal counter/Owner system for one karaoke venue, fewer than 10 rooms, roles `OWNER` and `CASHIER`
 
-This document converts the locked business rules into a relational design. It is intentionally implementation-ready, but it does not create a Prisma schema or migration yet.
+This document converts the locked business rules into the relational contract. The Phase 2 Prisma schema and committed migration are implementation evidence; they do not silently redefine this design.
 
 Public website, public booking, OTP/CAPTCHA, public lookup, booking collision, and booking SSE are deferred until the internal system is complete. They are not part of this document, the first Prisma migration, or the internal API contract. The earlier combined design is retained separately as a non-binding future draft.
+
+### Role authority boundary
+
+`OWNER` is administrative/supervisory: users, room configuration, catalog/pricing, surcharge, inventory administration, stocktake/adjustment, settings, reports, audit, and appropriate operational reads. `CASHIER` opens/closes the shift, enters opening cash, operates rooms/sessions/items, estimates/checks out/transfers/merges, confirms payment, prints invoices, and completes cleaning. OWNER does not inherit CASHIER commands. OpenAPI `x-roles` is authoritative for the HTTP operation boundary.
 
 ## 1. Non-negotiable invariants
 
@@ -697,6 +701,7 @@ Beyond PK/FK indexes:
 
 - `users(lower(username)) UNIQUE`
 - `rooms(lower(name)) UNIQUE`
+- `product_categories(lower(name)) UNIQUE`
 - `products(lower(sku)) UNIQUE`
 - `shifts(status)` and `shifts(business_date, opened_at)`
 - Partial unique single open shift
@@ -704,12 +709,21 @@ Beyond PK/FK indexes:
 - Partial unique active session per billing root
 - `room_usage_segments(session_id, sequence_no) UNIQUE`
 - Partial unique open segment per room
+- Partial unique current quote per billing root/type
+- Partial unique one base unit per product
 - `session_items(session_id, product_id)`
 - `inventory_movements(product_id, occurred_at DESC)`, `(invoice_id)`, `(request_id)`
 - `invoices(shift_id, payment_method, paid_at)`, `(business_date, paid_at)`, unique root and request ID
 - `idempotency_records(scope, idempotency_key) UNIQUE`, `(expires_at)`
 - `outbox_events(published_at, next_attempt_at, sequence_no)` and unique event ID
 - `audit_logs(entity_type, entity_id, occurred_at DESC)`, `(actor_user_id, occurred_at DESC)`, `(request_id)`
+
+The committed migration contains four partial unique business concurrency/lifecycle guards:
+`ux_shifts_single_open`, `ux_room_usage_one_open_segment`, `ux_sessions_one_active_per_billing_root`, and
+`ux_session_quotes_current`. `ux_product_units_one_base` is a fifth partial unique index for product-unit integrity,
+not a shift/session concurrency guard. `ix_auth_sessions_active_user_expiry` is partial but non-unique and supports
+active-session lookup. This terminology prevents the phrase "four partial indexes" from hiding the additional
+one-base-unit and lookup indexes.
 
 ## 9. Immutability and deletion policy
 
@@ -730,7 +744,8 @@ pnpm --filter api prisma migrate dev --create-only --name init_internal
 Add reviewed raw SQL directly to `prisma/migrations/<timestamp>_init_internal/migration.sql`; do not maintain a detached SQL file outside migration history. The first migration needs:
 
 1. `CREATE EXTENSION IF NOT EXISTS btree_gist` before the surcharge-rule exclusion constraint.
-2. Partial unique indexes for one open shift, one active root, and one open room segment.
+2. Partial unique indexes for one open shift, one active root, one open room segment, one current quote per root/type,
+   and one base unit per product; the active-auth-session lookup remains partial but non-unique.
 3. Immutable-row triggers for paid invoices/children, movement ledger, audit log, and closed shifts.
 4. Trigger protecting an already-set `checkout_time_original`.
 5. Optional database privileges that deny update/delete on append-only tables to the runtime role.

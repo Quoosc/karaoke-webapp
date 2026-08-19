@@ -1,9 +1,12 @@
 # Counter Web UX/UI Blueprint
 
-**Status: `UI_UX_BLUEPRINT: READY`**
-**Cashier design:** `CASHIER_FIGMA_DESIGN: IN_PROGRESS`
+**Status: `UI_UX_BLUEPRINT: DESIGNED`**
+**Cashier functional design:** `DESIGNED`
+**Owner functional design:** `DESIGNED`
 
-This folder is the functional UX/UI handoff for the internal Counter Web. Galileo AI/Figma is the current high-fidelity design workflow. This documentation does not implement React screens, create API endpoints, or change any canonical contract.
+This folder is the functional UX/UI handoff for the internal Counter Web. It does not implement React screens, create API endpoints, or change a canonical contract. Visual exports are Phase 4 references and must not be read as Phase 3 backend authority.
+
+[Back to the documentation hub](../README.md)
 
 ## Scope
 
@@ -18,11 +21,12 @@ This folder is the functional UX/UI handoff for the internal Counter Web. Galile
 1. `docs/Dac-ta-nghiep-vu-Karaoke-Webapp-v3.3.1.pdf` for business behavior and Vietnamese operational terminology.
 2. `docs/database-design-v1.md` for relational invariants, state tuples, money, inventory, and transaction rules.
 3. `docs/openapi-v1.yaml` for API operations, request/response boundaries, roles, and Problem Details.
-4. `docs/production-readiness-baseline-v1.md` for reliability, security, observability, and acceptance constraints.
-5. `docs/karaoke-internal-v3.3.1-corrected.dbml` for visualization only.
-6. Current implementation for evidence of what Phase 2 foundation actually exists.
+4. `docs/api-contract.md` for the human-readable operation and implementation mapping.
+5. `docs/production-readiness-baseline-v1.md` for reliability, security, observability, and acceptance constraints.
+6. `docs/karaoke-internal-v3.3.1-corrected.dbml` for visualization only.
+7. Current implementation for evidence of what Phase 2 foundation actually exists.
 
-If a mockup conflicts with a higher source, the source wins. Do not resolve a contract conflict by silently editing a canonical document; record it as a `CONTRACT GAP` or product decision.
+If a mockup conflicts with a higher source, the source wins. Record a missing decision as `CONTRACT_GAP`; do not silently invent it.
 
 ## Artifacts
 
@@ -41,16 +45,15 @@ If a mockup conflicts with a higher source, the source wins. Do not resolve a co
 ```text
 Canonical business and API documents
 -> UX/UI blueprint
--> Galileo AI/Figma high-fidelity design
--> Clickable prototype review
--> Exported UI code as visual reference
+-> Approved functional and visual design
+-> Phase 4 visual reference review
 -> Clean production implementation in apps/counter-web
 -> API integration and acceptance tests
 ```
 
-Figma/Galileo design and exported code are not the business source of truth. The priority is canonical business specification -> OpenAPI/database/production contracts -> UX/UI blueprint -> approved Figma design -> exported reference code. Exported code is never copied directly into production, added as a runtime dependency, or allowed to define architecture, business logic, API contracts, routing, authentication, state management, or calculations. Production UI is rewritten in `apps/counter-web` using the existing repository stack.
+Figma/Galileo design and exported code are not business sources. They are not read during Phase 3 backend implementation. Phase 4 may consult them for visual reference only; exported code is never copied directly into production, added as a runtime dependency, or allowed to define architecture, business logic, API contracts, routing, authentication, state management, or calculations.
 
-A future reference folder may be named `design-references/cashier-figma-export/`. No export folder is created until a real, licensed export is supplied. Assets/icons may be reused only after origin and license review.
+Any design-reference/export folder remains outside the canonical documentation chain. Assets/icons may be reused in Phase 4 only after origin and license review.
 
 ## Rules for design output
 
@@ -60,10 +63,10 @@ A future reference folder may be named `design-references/cashier-figma-export/`
 - Do not promise offline writes. Reconnecting SSE is a recovery state, not permission to mutate while disconnected.
 - Client-side SSE deduplication is deferred until a client implementation and test exist.
 
-## Visual decisions still needed in Galileo AI/Figma
+## Visual decisions outside the contract freeze
 
-The design session must confirm brand name/logo treatment, color direction, typography, information density, icon style, light/dark preference, target viewport sizes, and the visual treatment of destructive/financial confirmation. None of those values is approved by this repository yet.
+Brand/logo treatment, color direction, typography, density, icon style, themes, and viewport details are visual decisions. They cannot change the frozen API, role, state, money, or lifecycle contract.
 
 ## Current design scope
 
-The active design is the full Cashier workflow: authentication states, mandatory Open Shift gate, Room Map, Open Room, Active Session POS, item reduction/returns, estimate, checkout time adjustment before `PAID`, transfer, merge, payment method, irreversible Confirm Payment, paid invoice/print, cleaning, current-shift close/reconciliation, read-only inventory balance, and account/password/logout states. Owner Administration is documented for permission traceability but is `OUT_OF_SCOPE_FOR_CURRENT_CASHIER_DESIGN` and remains a future design stream.
+Cashier functional design covers authentication, Open Shift, Room Map, sessions/items, estimate, checkout, transfer, merge, payment, paid invoice/print, cleaning, close/reconciliation, read-only inventory, and account/logout. Owner functional design covers supervision, users, room/catalog/pricing configuration, inventory administration, reports, settings, and audit. Production React remains not `IMPLEMENTED`; OWNER controls never expose CASHIER operational commands.

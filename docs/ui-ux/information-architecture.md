@@ -22,14 +22,24 @@ Counter Web
     └── Logout                   (POST /auth/logout)
 ```
 
-Owner Administration is a separate future navigation stream and is `OUT_OF_SCOPE_FOR_CURRENT_CASHIER_DESIGN`: users, rooms/catalog, inventory writes, reports, settings, and audit.
+Owner Administration is a separate `DESIGNED` navigation stream: users, rooms/catalog/pricing, inventory administration, shift history, reports, settings, and audit. It never exposes CASHIER operational commands.
+
+```text
+Owner Administration
+├── Supervision                 (bootstrap, current shift, room map, session/invoice reads)
+├── Users                       (/users*)
+├── Rooms and Catalog           (/rooms*, /categories*, /units*, /products*)
+├── Inventory Administration    (/inventory/balances, /purchases, /adjustments, /movements)
+├── Shift History and Reports   (/shifts, /reports/*)
+└── Settings and Audit          (/settings/*, /audit-logs)
+```
 
 ## Navigation behavior
 
 - Operations is the default landing area after `GET /operations/bootstrap` succeeds.
 - The current shift status is persistent context, not a separate client-owned truth.
 - Room Map and Active Session are optimized for rapid back-and-forth operation.
-- Invoices and Account are secondary destinations in the current Cashier shell. Owner-only destinations are not part of the current prototype, remain protected by backend authorization, and may be designed later as a separate Owner stream.
+- Invoices and Account are secondary destinations in the Cashier shell. Owner-only destinations use a separate supervisory shell and remain protected by backend authorization.
 - A deep link that returns `401`, `403`, `404`, `409`, or `412` lands on a recoverable state rather than a blank page.
 - SSE reconnect and bootstrap refresh restore server state after reload/outage. The UI must not infer missing events as completed commands.
 

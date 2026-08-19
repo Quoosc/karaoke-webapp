@@ -3,9 +3,13 @@
 **Applies to:** Phase 1 internal system only
 **Business baseline:** v3.3.1
 **Stack:** NestJS 11, Fastify 5, Prisma 7, PostgreSQL 18, Caddy
-**Status:** Mandatory implementation baseline before Prisma schema and business services
+**Status:** Phase 2 foundation `IMPLEMENTED`/`TESTED`; mandatory `CONTRACTED` baseline for Phase 3 business services
 
 This document turns the four approved infrastructure decisions into implementation and verification rules. It does not add or change business behavior. Zero VOID, no room-session cancellation, two checkout timestamps, room transfer within the same session, and deferred public booking remain binding.
+
+The frozen role boundary is non-hierarchical: OWNER administers/supervises and CASHIER operates shifts, rooms, sessions,
+payment, cleaning, and invoice printing. OWNER never inherits CASHIER commands. Login is the only public operation;
+every protected OpenAPI operation must inherit session-cookie security and declare explicit `x-roles`.
 
 ## 1. Prisma migrations and database invariants
 
@@ -51,12 +55,12 @@ Triggers protect immutability only. Bill calculation, payment, transfer, merge, 
 
 ### Contract
 
-| Layer | Representation |
-|---|---|
-| PostgreSQL | `bigint` for integer VND, quantities, and monotonic sequence numbers |
-| Prisma/TypeScript domain | `bigint` |
-| JSON/OpenAPI | Base-10 decimal `string` |
-| React clients | Keep as `string`; parse with `BigInt` only for exact integer arithmetic |
+| Layer                    | Representation                                                          |
+| ------------------------ | ----------------------------------------------------------------------- |
+| PostgreSQL               | `bigint` for integer VND, quantities, and monotonic sequence numbers    |
+| Prisma/TypeScript domain | `bigint`                                                                |
+| JSON/OpenAPI             | Base-10 decimal `string`                                                |
+| React clients            | Keep as `string`; parse with `BigInt` only for exact integer arithmetic |
 
 Examples:
 
@@ -163,4 +167,6 @@ handle /api/* {
 - Serializer integration tests cover `bigint` and `Decimal` exactly.
 - Caddy SSE smoke test proves low-latency streaming and reconnect behavior.
 - OpenAPI lint passes with no broken references or duplicate operation IDs.
+- Every operation has an explicit public/protected classification; every protected operation has `x-roles`.
+- `docs/api-contract.md` maps every OpenAPI operation without inventing fields, errors, permissions, or implementation status.
 - Internal v1 still contains no booking/public endpoints, VOID/refund/reversal, or session cancellation.

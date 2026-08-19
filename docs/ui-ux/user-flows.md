@@ -1,19 +1,20 @@
 # Counter Web user flows
 
 Each flow names existing OpenAPI paths. UI labels and route names are proposals; business outcomes are server-authoritative.
+Flows 2-12 are CASHIER operational flows unless a read is explicitly shared; OWNER does not inherit their commands.
 
 ## 1. Login and password change
 
 1. User submits credentials to `POST /auth/login`.
 2. On success, load `GET /operations/bootstrap` and connect `/events/stream`.
-3. If the server requires a password change, route to the forced-change screen and submit `POST /auth/change-password`.
+3. Offer normal authenticated password change through `POST /auth/change-password`. Forced password change is `DEFERRED`; do not invent a response flag or route.
 4. On `401`, show an actionable invalid-session message without echoing credentials. On `423`, show account locked. On `429`, show rate-limit recovery guidance.
 
-Precondition: an Owner-created account and a live server session. Postcondition: authenticated server state is loaded; no password or token is placed in UI state or logs. Normal logout is not available while a shift remains open; the server returns the documented conflict.
+Precondition: an Owner-created account and a live server session. Postcondition: authenticated server state is loaded; no password or token is placed in UI state or logs. CASHIER logout is blocked while the operational shift remains open; OWNER is not treated as the shift operator.
 
 ## 2. Open shift
 
-1. Show `GET /shifts/current` as open, closed/none, or loading. Until a shift is open, lock all Cashier room/session/checkout operations and direct the user to this gate.
+1. Show `GET /shifts/current` as open, closed/none, or loading. Until a shift is open, lock all Cashier room/session/checkout operations and direct the CASHIER to this gate. OWNER has read-only supervision and no open-shift control.
 2. Submit `POST /shifts` with an idempotency key and opening cash when no shift is open.
 3. Refresh bootstrap and the room map after success.
 
@@ -103,7 +104,7 @@ The variance does not mutate invoices, revenue, or stock. A close conflict keeps
 
 ## 13. Owner inventory adjustment
 
-1. Owner reviews `GET /inventory/balances` and movement history.
+1. OWNER reviews `GET /inventory/balances` and movement history.
 2. Submit `POST /inventory/adjustments` with the mandatory reason and idempotency key.
 3. Show the append-only movement/audit result from the response.
 

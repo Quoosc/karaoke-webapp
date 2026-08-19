@@ -2,7 +2,7 @@
 
 ## Current status and scope
 
-This repository is a modular monolith backed by PostgreSQL. Phase 0 and Phase 1 are complete. Phase 2 has delivered the reviewed database and backend foundation; full business use cases remain Phase 3 work. Counter Web is still a Vite/React technical scaffold. The Counter Web UX/UI Blueprint in [ui-ux/](ui-ux/README.md) is design input, not implemented source UI.
+This repository is a modular monolith backed by PostgreSQL. Phase 0 and the reviewed Phase 2 foundation are `IMPLEMENTED`/`TESTED`; Phase 1 is `CONTRACTED`. Phase 2.5 freezes the internal API/role contract and records Cashier/Owner functional design; full business use cases remain Phase 3 work. Counter Web is still a Vite/React technical scaffold. The UX/UI documents are `DESIGNED` input, not implemented source UI.
 
 The deployable surfaces are:
 
@@ -18,7 +18,7 @@ Foundation modules currently present under `apps/api/src/modules/` are `auth`, `
 
 The backend is authoritative for money, inventory, shifts, invoices, room/session state, and authorization. Frontends render server state and submit API commands. They must not reimplement monetary calculations, inventory transitions, lock ordering, or authorization rules.
 
-The next vertical slices are full authentication, staff/cashier management, shifts, rooms, sessions, catalog, inventory, checkout/payment, invoices, and reports. Public booking remains deferred. New domain/application/infrastructure layers are introduced only when a real use case needs them; speculative repository interfaces and pass-through abstractions are out of scope.
+The next vertical slices are full authentication, staff/cashier management, shifts, rooms, sessions, catalog, inventory, checkout/payment, invoices, and reports. OWNER is administrative/supervisory and does not inherit CASHIER shift/room/payment commands; frozen OpenAPI `x-roles` values are authoritative. Public booking remains deferred. New layers are introduced only when a real use case needs them.
 
 ## Database and consistency
 
@@ -40,7 +40,7 @@ Phase 2 provides session lookup for SSE, Argon2id hashing in the bootstrap seed,
 
 ## Frontend boundary
 
-Counter Web is the internal operations surface for a single venue with fewer than ten rooms. The UX/UI artifacts are intentionally separate from React implementation. Galileo AI/Figma design and any exported code are visual references; Phase 3 production UI is coded cleanly in `apps/counter-web` against the canonical contracts. Public booking and public API are excluded from the current blueprint.
+Counter Web is the internal operations surface for a single venue with fewer than ten rooms. Cashier and Owner functional UI is `DESIGNED`, while production React is not `IMPLEMENTED`. Figma/Galileo/exported code is a Phase 4 visual reference only and must not be read as Phase 3 backend authority. Phase 4 production UI is coded cleanly in `apps/counter-web` against the frozen OpenAPI contract. Public booking and public API remain excluded.
 
 ## Deployment
 

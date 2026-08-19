@@ -2,21 +2,24 @@
 
 This roadmap describes delivery status, not a promise that a foundation module is a finished business use case. Canonical business and technical contracts remain the source of truth.
 
-| Phase | Scope                            | Current status | Entry criteria                 | Exit criteria                                                                         |
-| ----- | -------------------------------- | -------------- | ------------------------------ | ------------------------------------------------------------------------------------- |
-| 0     | Platform bootstrap               | COMPLETE       | -                              | Runtime, CI, Compose, Caddy, and scaffolds healthy                                    |
-| 1     | Business and technical contracts | COMPLETE       | Phase 0                        | Canonical PDF, Database Design, OpenAPI, Production Baseline, and DBML approved       |
-| 2     | Database/backend foundation      | COMPLETE       | Phase 1                        | Reviewed migration, invariants, seed, reliability primitives, and SSE acceptance pass |
-| 2.5   | Counter UX/UI Blueprint          | NEXT           | Phase 1 and Phase 2            | UX flows, screen/state inventory, and Figma prototype handoff approved                |
-| 3     | Core business backend            | PLANNED        | Phase 2 plus relevant UX flows | Authentication and core commands integrated and tested                                |
-| 4     | Counter Web implementation       | PLANNED        | API slices plus approved UI    | Operational UI integrated and end-to-end tested                                       |
-| 5     | UAT, hardening, and deployment   | PLANNED        | Internal MVP complete          | UAT, security, backup/restore, and deployment gates pass                              |
+| Phase | Scope                            | Current status       | Entry criteria                | Exit criteria                                                                         |
+| ----- | -------------------------------- | -------------------- | ----------------------------- | ------------------------------------------------------------------------------------- |
+| 0     | Platform bootstrap               | IMPLEMENTED, TESTED  | -                             | Runtime, CI, Compose, Caddy, and scaffolds healthy                                    |
+| 1     | Business and technical contracts | CONTRACTED           | Phase 0                       | Canonical PDF, Database Design, OpenAPI, Production Baseline, and DBML synchronized   |
+| 2     | Database/backend foundation      | IMPLEMENTED, TESTED  | Phase 1                       | Reviewed migration, invariants, seed, reliability primitives, and SSE acceptance pass |
+| 2.5   | Contract freeze and UX/UI design | CONTRACTED, DESIGNED | Phase 1 and Phase 2           | OpenAPI roles frozen; API guide and Cashier/Owner functional design synchronized      |
+| 3     | Core business backend            | DOCUMENTED           | Frozen contract plus UX flows | Authentication and core commands integrated and tested                                |
+| 4     | Counter Web implementation       | DOCUMENTED           | API slices plus approved UI   | Operational UI integrated and end-to-end tested                                       |
+| 5     | UAT, hardening, and deployment   | DOCUMENTED           | Internal MVP implemented      | UAT, security, backup/restore, and deployment gates pass                              |
 
 ## Phase 2.5 guidance
 
-Phase 2.5 is not a requirement to design every screen before writing backend code. UX flows and the data/state needed for a vertical slice should be settled before that slice is implemented. Phase 2.5 and Phase 3 may overlap by vertical slice.
+Phase 2.5 freezes the internal HTTP/role contract and records Cashier/Owner functional design. It does not imply that a controller, service, repository, or production React screen exists. Phase 3 implements backend vertical slices against `openapi-v1.yaml` and `api-contract.md`; Phase 4 implements the production Counter Web.
 
-Public booking and public API remain deferred and are not part of the current Counter Web blueprint. The Blueprint is functional design input for Galileo AI/Figma; it is not a high-fidelity visual decision made by the repository.
+Phase 3 is the next delivery phase. `DOCUMENTED` describes its planned scope only; work becomes `IMPLEMENTED` and
+`TESTED` per vertical slice when code and automated/runtime evidence exist.
+
+Public booking and public API remain deferred and are not part of the current Counter Web contract. The Blueprint and reviewed visual design are `DESIGNED` inputs, not business/API authorities or production code.
 
 ## Design-to-production workflow
 
@@ -25,9 +28,9 @@ Canonical business and API documents
 -> UX/UI blueprint
 -> Galileo AI/Figma high-fidelity design
 -> Clickable prototype review
--> Exported UI code as visual reference
+-> Exported UI code as Phase 4 visual reference
 -> Clean production implementation in apps/counter-web
 -> API integration and acceptance tests
 ```
 
-Exported code must not be copied directly into production, become a runtime dependency, define business logic, replace state management, or change the API contract. The production implementation is rewritten in `apps/counter-web` using the repository's existing Vite, React, TypeScript, Tailwind CSS, TanStack Query, React Hook Form, Zod, and shared client/contract boundaries. A future reference folder may be named `design-references/cashier-figma-export/`; no placeholder export is created in this phase.
+Exported code must not be read as Phase 3 backend input, copied directly into production, become a runtime dependency, define business logic, replace state management, or change the API contract. It is consulted only during Phase 4 visual implementation. Production code is rewritten in `apps/counter-web` using the repository's existing stack and frozen contract boundaries.
