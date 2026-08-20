@@ -11,7 +11,8 @@ export class AuditService {
     tx: TransactionClient,
     input: {
       action: string;
-      actorUserId: string;
+      actorUserId?: string;
+      actorType?: ActorType;
       entityType: string;
       entityId?: string;
       requestId?: string;
@@ -25,8 +26,8 @@ export class AuditService {
       data: {
         id: randomUUID(),
         action: input.action,
-        actorType: ActorType.USER,
-        actorUserId: input.actorUserId,
+        actorType: input.actorType ?? (input.actorUserId ? ActorType.USER : ActorType.SYSTEM),
+        ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
         entityType: input.entityType,
         ...(input.entityId ? { entityId: input.entityId } : {}),
         ...(input.requestId ? { requestId: input.requestId } : {}),

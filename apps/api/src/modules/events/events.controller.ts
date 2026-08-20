@@ -58,26 +58,40 @@ export class EventsController {
     };
     request.raw.once('close', cleanup);
 
-    try {
-      const events = await this.events.replayAfter(lastSequence);
-      for (const event of events) {
-        if (closed) break;
-        const payload = JSON.stringify(
-          serializeExactValues({
-            sequence: event.sequenceNo,
-            eventId: event.eventId,
-            type: event.eventType,
-            occurredAt: event.occurredAt,
-            data: event.payload,
-          }),
-        );
-        reply.raw.write(`id: ${event.sequenceNo.toString()}\n`);
-        reply.raw.write(`event: ${event.eventType}\n`);
-        reply.raw.write(`data: ${payload}\n\n`);
+    let cursor = lastSequence;
+    let consecutiveFailures = 0;
+    while (!closed) {
+      try {
+        const events = await this.events.replayAfter(cursor);
+        consecutiveFailures = 0;
+        for (const event of events) {
+          if (closed) break;
+          const payload = JSON.stringify(
+            serializeExactValues({
+              sequence: event.sequenceNo,
+              eventId: event.eventId,
+              type: event.eventType,
+              occurredAt: event.occurredAt,
+              data: event.payload,
+            }),
+          );
+          reply.raw.write(`id: ${event.sequenceNo.toString()}\n`);
+          reply.raw.write(`event: ${event.eventType}\n`);
+          reply.raw.write(`data: ${payload}\n\n`);
+          cursor = event.sequenceNo;
+        }
+        if (events.length === 0) await this.wait(250);
+      } catch {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 3) {
+          if (!closed)
+            reply.raw.write('event: error\ndata: {"code":"EVENT_STREAM_UNAVAILABLE"}\n\n');
+          break;
+        }
+        await this.wait(Math.min(250 * 2 ** (consecutiveFailures - 1), 2_000));
       }
-    } catch {
-      if (!closed) reply.raw.write('event: error\ndata: {"code":"EVENT_STREAM_UNAVAILABLE"}\n\n');
     }
+    cleanup();
   }
 
   @Put('seen')
@@ -86,5 +100,9 @@ export class EventsController {
   @ApiOperation({ operationId: 'updateEventCursor' })
   async seen(@Req() request: AuthenticatedRequest, @Body() body: EventCursorDto) {
     await this.events.updateCursor(request.user.id, BigInt(body.lastSeenSequence));
+  }
+
+  private wait(milliseconds: number) {
+    return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
   }
 }
