@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import type { INestApplication } from '@nestjs/common';
-import { ValidationPipe } from '@nestjs/common';
+import { HttpStatus, ValidationPipe } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
@@ -42,7 +42,12 @@ describeDatabase('session authentication HTTP contract', () => {
     app.useGlobalFilters(new ProblemDetailsFilter());
     app.useGlobalInterceptors(new ExactValuesInterceptor());
     app.useGlobalPipes(
-      new ValidationPipe({ forbidNonWhitelisted: true, transform: true, whitelist: true }),
+      new ValidationPipe({
+        errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+        forbidNonWhitelisted: true,
+        transform: true,
+        whitelist: true,
+      }),
     );
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
@@ -112,6 +117,17 @@ describeDatabase('session authentication HTTP contract', () => {
 
   it.each(endpoints)('%s rejects an invalid session with AUTH_REQUIRED', async (url) => {
     await expectAuthRequired(url, `invalid-${randomUUID()}`);
+  });
+
+  it.each(endpoints)('%s rejects bearer-only authentication', async (url) => {
+    const token = await createSession({});
+    const response = await app.inject({
+      method: 'GET',
+      url,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ status: 401, code: 'AUTH_REQUIRED' });
   });
 
   it.each([

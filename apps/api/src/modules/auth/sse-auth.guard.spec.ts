@@ -12,10 +12,8 @@ function context(headers: Record<string, string>): ExecutionContext {
 
 describe('SseAuthGuard', () => {
   const authenticate = jest.fn();
-  const tokenFromHeaders = jest.fn(
-    (headers: Record<string, string>) =>
-      headers.authorization?.replace(/^Bearer /, '') ??
-      headers.cookie?.replace('karaoke_session=', ''),
+  const tokenFromHeaders = jest.fn((headers: Record<string, string>) =>
+    headers.cookie?.replace('karaoke_session=', ''),
   );
   const guard = new SseAuthGuard({ authenticate, tokenFromHeaders } as never);
 
@@ -23,11 +21,12 @@ describe('SseAuthGuard', () => {
 
   it.each([
     ['missing', {}],
-    ['invalid', { authorization: 'Bearer invalid-token' }],
-    ['revoked', { authorization: 'Bearer revoked-token' }],
-    ['expired', { authorization: 'Bearer expired-token' }],
-    ['inactive user', { authorization: 'Bearer inactive-token' }],
-    ['locked user', { authorization: 'Bearer locked-token' }],
+    ['bearer only', { authorization: 'Bearer ignored-token' }],
+    ['invalid', { cookie: 'karaoke_session=invalid-token' }],
+    ['revoked', { cookie: 'karaoke_session=revoked-token' }],
+    ['expired', { cookie: 'karaoke_session=expired-token' }],
+    ['inactive user', { cookie: 'karaoke_session=inactive-token' }],
+    ['locked user', { cookie: 'karaoke_session=locked-token' }],
   ])('rejects %s sessions', async (_name, headers) => {
     authenticate.mockResolvedValue(null);
     await expect(guard.canActivate(context(headers))).rejects.toMatchObject({
@@ -42,9 +41,9 @@ describe('SseAuthGuard', () => {
       sessionId: '00000000-0000-0000-0000-000000000002',
       role,
     });
-    await expect(guard.canActivate(context({ authorization: 'Bearer valid-token' }))).resolves.toBe(
-      true,
-    );
+    await expect(
+      guard.canActivate(context({ cookie: 'karaoke_session=valid-token' })),
+    ).resolves.toBe(true);
   });
 
   it('accepts the configured session cookie', async () => {
