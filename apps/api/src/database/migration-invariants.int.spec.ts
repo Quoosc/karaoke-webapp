@@ -36,6 +36,12 @@ describeDatabase('init_internal PostgreSQL invariant matrix', () => {
     expect(caught.code).toBe(sqlState);
   }
 
+  async function resetFixtures() {
+    await query(
+      'TRUNCATE TABLE audit_logs, inventory_movements, invoices, invoice_session_links, invoice_room_lines, invoice_item_lines, invoice_prints, session_quotes, room_usage_segments, room_sessions, session_stock_balances, stock_balances, product_units, products, product_categories, units, room_default_products, rooms, shifts, auth_sessions, users, special_day_surcharge_rules, idempotency_records, outbox_events, user_event_cursors CASCADE',
+    );
+  }
+
   async function insertInvoice(invoiceId = uuid(100), requestId = uuid(101), total = 0) {
     await query(
       `INSERT INTO invoices
@@ -53,9 +59,7 @@ describeDatabase('init_internal PostgreSQL invariant matrix', () => {
   });
 
   beforeEach(async () => {
-    await query(
-      'TRUNCATE TABLE audit_logs, inventory_movements, invoices, invoice_session_links, invoice_room_lines, invoice_item_lines, invoice_prints, session_quotes, room_usage_segments, room_sessions, session_stock_balances, stock_balances, product_units, products, product_categories, units, room_default_products, rooms, shifts, users, special_day_surcharge_rules CASCADE',
-    );
+    await resetFixtures();
     await query(
       `INSERT INTO users (id, username, display_name, password_hash, role, password_changed_at, created_at, updated_at)
        VALUES ($1, 'owner', 'Owner', 'argon2id$test', 'OWNER', now(), now(), now())`,
@@ -111,6 +115,7 @@ describeDatabase('init_internal PostgreSQL invariant matrix', () => {
   });
 
   afterAll(async () => {
+    await resetFixtures();
     await pool.end();
   });
 
