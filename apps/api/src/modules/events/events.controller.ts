@@ -1,10 +1,25 @@
-import { Controller, Get, Req, Res, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Put,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { serializeExactValues } from '../../common/serialization/exact-values';
 import { SseAuthGuard } from '../auth/sse-auth.guard';
+import { Public } from '../auth/auth.decorators';
 import { EventsService } from './events.service';
+import { Role } from '../../generated/prisma/client';
+import { Roles } from '../auth/auth.decorators';
+import type { AuthenticatedRequest } from '../auth/auth.types';
+import { EventCursorDto } from './events.dto';
 
 @ApiTags('events')
 @Controller('events')
@@ -12,8 +27,12 @@ export class EventsController {
   constructor(private readonly events: EventsService) {}
 
   @Get('stream')
+  @Public()
   @UseGuards(SseAuthGuard)
-  @ApiOperation({ summary: 'Stream internal room, session, shift and inventory events' })
+  @ApiOperation({
+    operationId: 'streamEvents',
+    summary: 'Stream internal room, session, shift and inventory events',
+  })
   @ApiProduces('text/event-stream')
   async stream(@Req() request: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
     const header = request.headers['last-event-id'];
@@ -59,5 +78,13 @@ export class EventsController {
     } catch {
       if (!closed) reply.raw.write('event: error\ndata: {"code":"EVENT_STREAM_UNAVAILABLE"}\n\n');
     }
+  }
+
+  @Put('seen')
+  @Roles(Role.OWNER, Role.CASHIER)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ operationId: 'updateEventCursor' })
+  async seen(@Req() request: AuthenticatedRequest, @Body() body: EventCursorDto) {
+    await this.events.updateCursor(request.user.id, BigInt(body.lastSeenSequence));
   }
 }
