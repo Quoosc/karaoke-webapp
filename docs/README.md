@@ -4,14 +4,15 @@ This directory is the documentation index for the Karaoke Webapp monorepo. It se
 
 ## Start here
 
-| Need                                    | Read                                             |
-| --------------------------------------- | ------------------------------------------------ |
-| Understand the system boundaries        | [Architecture](architecture.md)                  |
-| Implement or review an API operation    | [API contract guide](api-contract.md)            |
-| Set up the repository and run checks    | [Development guide](development.md)              |
-| See phase status and the next slice     | [Delivery roadmap](roadmap.md)                   |
-| Review the completed backend foundation | [Phase 2 foundation notes](phase2-foundation.md) |
-| Review Counter Web UX/UI decisions      | [UX/UI blueprint](ui-ux/README.md)               |
+| Need                                     | Read                                             |
+| ---------------------------------------- | ------------------------------------------------ |
+| Understand the system boundaries         | [Architecture](architecture.md)                  |
+| Implement or review an API operation     | [API contract guide](api-contract.md)            |
+| Set up the repository and run checks     | [Development guide](development.md)              |
+| See phase status and the next slice      | [Delivery roadmap](roadmap.md)                   |
+| Review the completed backend foundation  | [Phase 2 foundation notes](phase2-foundation.md) |
+| Review the complete internal backend API | [Phase 3 backend record](phase3-backend.md)      |
+| Review Counter Web UX/UI decisions       | [UX/UI blueprint](ui-ux/README.md)               |
 
 ## Source-of-truth hierarchy
 
@@ -34,6 +35,7 @@ When documents conflict, resolve the conflict at the contract level and record t
 | Platform boundaries | [Architecture](architecture.md)                  | What each app/package owns and which rules stay server-side            |
 | Local workflow      | [Development guide](development.md)              | Tooling, migrations, seed, tests, Compose, and troubleshooting         |
 | Foundation evidence | [Phase 2 foundation notes](phase2-foundation.md) | What the reviewed database/API foundation actually delivers            |
+| Backend evidence    | [Phase 3 backend record](phase3-backend.md)      | What the frozen internal API implementation and acceptance deliver     |
 | API implementation  | [API contract guide](api-contract.md)            | Role authority, operation matrix, transactions, errors, and coverage   |
 | Delivery planning   | [Roadmap](roadmap.md)                            | Phase entry/exit criteria and current status                           |
 | Counter Web design  | [UX/UI blueprint](ui-ux/README.md)               | Role-aware flows, states, traceability, and design-to-production rules |
@@ -63,5 +65,6 @@ When documents conflict, resolve the conflict at the contract level and record t
 - Phase 1 canonical sources: `CONTRACTED`.
 - Phase 2 database/backend foundation: `IMPLEMENTED`, `TESTED` for the reviewed scope.
 - Phase 2.5 internal API/role freeze: `CONTRACTED`; Cashier/Owner functional UX: `DESIGNED`.
-- Phase 3 business backend: `DOCUMENTED` and is the next delivery phase; business controllers are not implemented yet.
-- Public booking, VOID/refund/reversal, session cancellation, payment execution, stocktake, transfer, and merge business endpoints remain outside the current implementation scope unless a later phase explicitly brings them in.
+- Phase 3 internal business backend: `IMPLEMENTED`, `TESTED`; all 61 frozen operations have conformance coverage.
+- Phase 4 Counter Web production integration remains `DOCUMENTED`. Client-side SSE action deduplication is `DEFERRED` to Phase 4.
+- Public booking, VOID/refund/reversal, session cancellation, VAT, tips, mixed payment, and offline mutation remain `OUT_OF_SCOPE`.

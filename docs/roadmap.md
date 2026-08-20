@@ -8,7 +8,7 @@ This roadmap describes delivery status, not a promise that a foundation module i
 | 1     | Business and technical contracts | CONTRACTED           | Phase 0                       | Canonical PDF, Database Design, OpenAPI, Production Baseline, and DBML synchronized   |
 | 2     | Database/backend foundation      | IMPLEMENTED, TESTED  | Phase 1                       | Reviewed migration, invariants, seed, reliability primitives, and SSE acceptance pass |
 | 2.5   | Contract freeze and UX/UI design | CONTRACTED, DESIGNED | Phase 1 and Phase 2           | OpenAPI roles frozen; API guide and Cashier/Owner functional design synchronized      |
-| 3     | Core business backend            | DOCUMENTED           | Frozen contract plus UX flows | Authentication and core commands integrated and tested                                |
+| 3     | Core business backend            | IMPLEMENTED, TESTED  | Frozen contract plus UX flows | 61 internal operations, PostgreSQL flows, conformance, and typed client pass          |
 | 4     | Counter Web implementation       | DOCUMENTED           | API slices plus approved UI   | Operational UI integrated and end-to-end tested                                       |
 | 5     | UAT, hardening, and deployment   | DOCUMENTED           | Internal MVP implemented      | UAT, security, backup/restore, and deployment gates pass                              |
 
@@ -16,8 +16,8 @@ This roadmap describes delivery status, not a promise that a foundation module i
 
 Phase 2.5 freezes the internal HTTP/role contract and records Cashier/Owner functional design. It does not imply that a controller, service, repository, or production React screen exists. Phase 3 implements backend vertical slices against `openapi-v1.yaml` and `api-contract.md`; Phase 4 implements the production Counter Web.
 
-Phase 3 is the next delivery phase. `DOCUMENTED` describes its planned scope only; work becomes `IMPLEMENTED` and
-`TESTED` per vertical slice when code and automated/runtime evidence exist.
+Phase 3 is recorded in [Phase 3 backend](phase3-backend.md). The backend and generated client are implemented and
+tested; Phase 4 remains responsible for production Counter Web integration and client-side SSE action deduplication.
 
 Public booking and public API remain deferred and are not part of the current Counter Web contract. The Blueprint and reviewed visual design are `DESIGNED` inputs, not business/API authorities or production code.
 
