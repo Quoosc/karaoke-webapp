@@ -1,0 +1,449 @@
+import { randomUUID } from 'node:crypto';
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../../common/database/audit.service';
+import { CommandService } from '../../common/database/command.service';
+import { OutboxService } from '../../common/database/outbox.service';
+import type { TransactionClient } from '../../common/database/transaction.service';
+import { DomainException } from '../../common/http/domain.exception';
+import { PrismaService } from '../../database/prisma.service';
+import {
+  GlobalStockLocation,
+  InventoryLocation,
+  InventoryMovementType,
+  Prisma,
+  StockPolicy,
+  type InventoryMovement,
+} from '../../generated/prisma/client';
+import type { AuthenticatedPrincipal } from '../auth/auth.types';
+import type { InventoryAdjustmentDto, PurchaseStockDto } from './inventory.dto';
+
+export const movementView = (m: InventoryMovement) => ({
+  id: m.id,
+  movementNo: m.movementNo.toString(),
+  movementType: m.movementType,
+  productId: m.productId,
+  quantityBaseUnits: m.quantityBaseUnits.toString(),
+  fromLocation: m.fromLocation,
+  toLocation: m.toLocation,
+  reason: m.reason,
+  occurredAt: m.occurredAt,
+});
+
+@Injectable()
+export class InventoryService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly commands: CommandService,
+    private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
+  ) {}
+
+  async balances() {
+    const [products, global, allocated] = await Promise.all([
+      this.prisma.product.findMany({
+        include: { baseUnit: true, units: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.stockBalance.findMany(),
+      this.prisma.sessionStockBalance.groupBy({
+        by: ['productId'],
+        _sum: { quantityBaseUnits: true },
+      }),
+    ]);
+    return {
+      data: products.map((p) => {
+        const main =
+            global.find(
+              (v) => v.productId === p.id && v.location === GlobalStockLocation.MAIN_STOCK,
+            )?.quantityBaseUnits ?? 0n,
+          loose =
+            global.find(
+              (v) => v.productId === p.id && v.location === GlobalStockLocation.LOOSE_STOCK,
+            )?.quantityBaseUnits ?? 0n,
+          room = allocated.find((v) => v.productId === p.id)?._sum.quantityBaseUnits ?? 0n,
+          sealed = p.units.find((u) => u.isSealedPackage && u.isActive);
+        return {
+          productId: p.id,
+          productName: p.name,
+          baseUnitName: p.baseUnit.name,
+          mainStockBaseUnits: main.toString(),
+          roomAllocatedBaseUnits: room.toString(),
+          looseStockBaseUnits: loose.toString(),
+          sealedPackagesAvailable: sealed ? (main / sealed.factorToBase).toString() : null,
+          sealedPackageSize: sealed?.factorToBase.toString() ?? null,
+        };
+      }),
+    };
+  }
+  async movements() {
+    return {
+      data: (
+        await this.prisma.inventoryMovement.findMany({
+          orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+        })
+      ).map(movementView),
+      page: { nextCursor: null },
+    };
+  }
+
+  purchase(principal: AuthenticatedPrincipal, key: string, body: PurchaseStockDto) {
+    return this.commands.execute({
+      userId: principal.id,
+      key,
+      request: body,
+      responseStatus: 201,
+      operation: async (tx, requestId) => {
+        const unit = await tx.productUnit.findUnique({ where: { id: body.productUnitId } });
+        if (!unit || unit.productId !== body.productId || !unit.isActive)
+          throw new DomainException(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'INVALID_PRODUCT_UNIT',
+            'Invalid product unit',
+          );
+        const movement = await this.globalDelta(tx, {
+          productId: body.productId,
+          location: GlobalStockLocation.MAIN_STOCK,
+          delta: BigInt(body.quantity) * unit.factorToBase,
+          movementType: InventoryMovementType.PURCHASE_IN,
+          actorUserId: principal.id,
+          requestId,
+          reason: body.reason,
+        });
+        await this.auditMovement(tx, principal.id, requestId, movement);
+        return movementView(movement);
+      },
+    });
+  }
+  adjustment(principal: AuthenticatedPrincipal, key: string, body: InventoryAdjustmentDto) {
+    const adjustmentTypes: InventoryMovementType[] = [
+      InventoryMovementType.INTERNAL_USE,
+      InventoryMovementType.DAMAGE,
+      InventoryMovementType.LOSS,
+      InventoryMovementType.STOCKTAKE_ADJUSTMENT,
+    ];
+    if (!adjustmentTypes.includes(body.movementType))
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'REQUEST_FAILED',
+        'Invalid adjustment movement type',
+      );
+    let delta = BigInt(body.quantityBaseUnits);
+    if (body.movementType !== InventoryMovementType.STOCKTAKE_ADJUSTMENT) {
+      if (delta <= 0n)
+        throw new DomainException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'REQUEST_FAILED',
+          'Outbound quantity must be positive',
+        );
+      delta = -delta;
+    }
+    if (delta === 0n)
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'REQUEST_FAILED',
+        'Adjustment cannot be zero',
+      );
+    return this.commands.execute({
+      userId: principal.id,
+      key,
+      request: body,
+      responseStatus: 201,
+      operation: async (tx, requestId) => {
+        const movement = await this.globalDelta(tx, {
+          productId: body.productId,
+          location: body.location,
+          delta,
+          movementType: body.movementType,
+          actorUserId: principal.id,
+          requestId,
+          reason: body.reason,
+        });
+        await this.auditMovement(tx, principal.id, requestId, movement);
+        return movementView(movement);
+      },
+    });
+  }
+
+  async allocate(
+    tx: TransactionClient,
+    input: {
+      sessionId: string;
+      productId: string;
+      quantity: bigint;
+      actorUserId: string;
+      requestId: string;
+      stockPolicy: StockPolicy;
+    },
+  ) {
+    if (input.stockPolicy === StockPolicy.NOT_TRACKED) return;
+    const global = await this.lockGlobal(tx, input.productId, GlobalStockLocation.MAIN_STOCK);
+    if (global < input.quantity)
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        'INSUFFICIENT_STOCK',
+        'Insufficient main stock',
+      );
+    const session = await tx.sessionStockBalance.upsert({
+      where: { sessionId_productId: { sessionId: input.sessionId, productId: input.productId } },
+      create: {
+        sessionId: input.sessionId,
+        productId: input.productId,
+        quantityBaseUnits: input.quantity,
+      },
+      update: { quantityBaseUnits: { increment: input.quantity }, version: { increment: 1 } },
+    });
+    await tx.stockBalance.update({
+      where: {
+        productId_location: {
+          productId: input.productId,
+          location: GlobalStockLocation.MAIN_STOCK,
+        },
+      },
+      data: { quantityBaseUnits: { decrement: input.quantity }, version: { increment: 1 } },
+    });
+    await this.createMovement(tx, {
+      movementType: InventoryMovementType.ALLOCATE_TO_ROOM,
+      productId: input.productId,
+      quantity: input.quantity,
+      fromLocation: InventoryLocation.MAIN_STOCK,
+      toLocation: InventoryLocation.ROOM_ALLOCATED,
+      toSessionId: input.sessionId,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      sourceBefore: global,
+      sourceAfter: global - input.quantity,
+      destinationBefore: session.quantityBaseUnits - input.quantity,
+      destinationAfter: session.quantityBaseUnits,
+    });
+  }
+
+  async returnFromSession(
+    tx: TransactionClient,
+    input: {
+      sessionId: string;
+      productId: string;
+      quantity: bigint;
+      destination: 'RETURN_TO_MAIN' | 'RETURN_TO_LOOSE';
+      actorUserId: string;
+      requestId: string;
+    },
+  ) {
+    const session = await tx.sessionStockBalance.findUnique({
+      where: { sessionId_productId: { sessionId: input.sessionId, productId: input.productId } },
+    });
+    if (!session || session.quantityBaseUnits < input.quantity)
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        'STOCK_BALANCE_WOULD_BE_NEGATIVE',
+        'Session stock would be negative',
+      );
+    const location =
+      input.destination === 'RETURN_TO_MAIN'
+        ? GlobalStockLocation.MAIN_STOCK
+        : GlobalStockLocation.LOOSE_STOCK;
+    const global = await this.lockGlobal(tx, input.productId, location);
+    await tx.sessionStockBalance.update({
+      where: { sessionId_productId: { sessionId: input.sessionId, productId: input.productId } },
+      data: { quantityBaseUnits: { decrement: input.quantity }, version: { increment: 1 } },
+    });
+    await tx.stockBalance.update({
+      where: { productId_location: { productId: input.productId, location } },
+      data: { quantityBaseUnits: { increment: input.quantity }, version: { increment: 1 } },
+    });
+    await this.createMovement(tx, {
+      movementType:
+        input.destination === 'RETURN_TO_MAIN'
+          ? InventoryMovementType.RETURN_TO_MAIN
+          : InventoryMovementType.RETURN_TO_LOOSE,
+      productId: input.productId,
+      quantity: input.quantity,
+      fromLocation: InventoryLocation.ROOM_ALLOCATED,
+      toLocation:
+        location === GlobalStockLocation.MAIN_STOCK
+          ? InventoryLocation.MAIN_STOCK
+          : InventoryLocation.LOOSE_STOCK,
+      fromSessionId: input.sessionId,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      sourceBefore: session.quantityBaseUnits,
+      sourceAfter: session.quantityBaseUnits - input.quantity,
+      destinationBefore: global,
+      destinationAfter: global + input.quantity,
+    });
+  }
+
+  async sellSessionStock(
+    tx: TransactionClient,
+    input: {
+      sessionId: string;
+      productId: string;
+      quantity: bigint;
+      invoiceId: string;
+      actorUserId: string;
+      requestId: string;
+      stockPolicy: StockPolicy;
+    },
+  ) {
+    if (input.stockPolicy === StockPolicy.NOT_TRACKED) return;
+    const session = await tx.sessionStockBalance.findUnique({
+      where: { sessionId_productId: { sessionId: input.sessionId, productId: input.productId } },
+    });
+    if (!session || session.quantityBaseUnits < input.quantity)
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        'INSUFFICIENT_STOCK',
+        'Allocated stock is insufficient',
+      );
+    await tx.sessionStockBalance.update({
+      where: { sessionId_productId: { sessionId: input.sessionId, productId: input.productId } },
+      data: { quantityBaseUnits: { decrement: input.quantity }, version: { increment: 1 } },
+    });
+    await this.createMovement(tx, {
+      movementType: InventoryMovementType.SALE,
+      productId: input.productId,
+      quantity: input.quantity,
+      fromLocation: InventoryLocation.ROOM_ALLOCATED,
+      fromSessionId: input.sessionId,
+      invoiceId: input.invoiceId,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      sourceBefore: session.quantityBaseUnits,
+      sourceAfter: session.quantityBaseUnits - input.quantity,
+    });
+  }
+
+  private async globalDelta(
+    tx: TransactionClient,
+    input: {
+      productId: string;
+      location: GlobalStockLocation;
+      delta: bigint;
+      movementType: InventoryMovementType;
+      actorUserId: string;
+      requestId: string;
+      reason: string;
+    },
+  ) {
+    if (!(await tx.product.findUnique({ where: { id: input.productId } })))
+      throw new NotFoundException('Product not found');
+    const before = await this.lockGlobal(tx, input.productId, input.location);
+    const after = before + input.delta;
+    if (after < 0n)
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        'STOCK_BALANCE_WOULD_BE_NEGATIVE',
+        'Stock balance would be negative',
+      );
+    await tx.stockBalance.update({
+      where: { productId_location: { productId: input.productId, location: input.location } },
+      data: { quantityBaseUnits: after, version: { increment: 1 } },
+    });
+    const isPurchase = input.movementType === InventoryMovementType.PURCHASE_IN;
+    const movement = await this.createMovement(tx, {
+      movementType: input.movementType,
+      productId: input.productId,
+      quantity: input.delta < 0n ? -input.delta : input.delta,
+      ...(isPurchase
+        ? {
+            toLocation: InventoryLocation.MAIN_STOCK,
+            destinationBefore: before,
+            destinationAfter: after,
+          }
+        : {
+            fromLocation:
+              input.location === GlobalStockLocation.MAIN_STOCK
+                ? InventoryLocation.MAIN_STOCK
+                : InventoryLocation.LOOSE_STOCK,
+            sourceBefore: before,
+            sourceAfter: after,
+          }),
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      reason: input.reason,
+    });
+    await this.outbox.append(tx, {
+      eventId: randomUUID(),
+      eventType: 'INVENTORY_UPDATED',
+      aggregateType: 'Product',
+      aggregateId: input.productId,
+      payload: { productId: input.productId, movementId: movement.id },
+    });
+    return movement;
+  }
+  private async lockGlobal(
+    tx: TransactionClient,
+    productId: string,
+    location: GlobalStockLocation,
+  ) {
+    await tx.stockBalance.upsert({
+      where: { productId_location: { productId, location } },
+      create: { productId, location, quantityBaseUnits: 0 },
+      update: {},
+    });
+    const rows = await tx.$queryRaw<Array<{ quantity_base_units: bigint }>>(
+      Prisma.sql`SELECT quantity_base_units FROM stock_balances WHERE product_id = ${productId}::uuid AND location = ${location}::global_stock_location_enum FOR UPDATE`,
+    );
+    return rows[0]?.quantity_base_units ?? 0n;
+  }
+  private createMovement(
+    tx: TransactionClient,
+    i: {
+      movementType: InventoryMovementType;
+      productId: string;
+      quantity: bigint;
+      fromLocation?: InventoryLocation;
+      toLocation?: InventoryLocation;
+      fromSessionId?: string;
+      toSessionId?: string;
+      invoiceId?: string;
+      requestId: string;
+      actorUserId: string;
+      reason?: string;
+      sourceBefore?: bigint;
+      sourceAfter?: bigint;
+      destinationBefore?: bigint;
+      destinationAfter?: bigint;
+    },
+  ) {
+    return tx.inventoryMovement.create({
+      data: {
+        id: randomUUID(),
+        movementType: i.movementType,
+        productId: i.productId,
+        quantityBaseUnits: i.quantity,
+        ...(i.fromLocation ? { fromLocation: i.fromLocation } : {}),
+        ...(i.toLocation ? { toLocation: i.toLocation } : {}),
+        ...(i.fromSessionId ? { fromSessionId: i.fromSessionId } : {}),
+        ...(i.toSessionId ? { toSessionId: i.toSessionId } : {}),
+        ...(i.invoiceId ? { invoiceId: i.invoiceId } : {}),
+        requestId: i.requestId,
+        ...(i.reason ? { reason: i.reason } : {}),
+        ...(i.sourceBefore !== undefined ? { sourceBalanceBefore: i.sourceBefore } : {}),
+        ...(i.sourceAfter !== undefined ? { sourceBalanceAfter: i.sourceAfter } : {}),
+        ...(i.destinationBefore !== undefined
+          ? { destinationBalanceBefore: i.destinationBefore }
+          : {}),
+        ...(i.destinationAfter !== undefined
+          ? { destinationBalanceAfter: i.destinationAfter }
+          : {}),
+        actorUserId: i.actorUserId,
+        occurredAt: new Date(),
+      },
+    });
+  }
+  private auditMovement(
+    tx: TransactionClient,
+    actorUserId: string,
+    requestId: string,
+    movement: InventoryMovement,
+  ) {
+    return this.audit.append(tx, {
+      action: movement.movementType,
+      actorUserId,
+      entityType: 'InventoryMovement',
+      entityId: movement.id,
+      requestId,
+      after: movementView(movement),
+    });
+  }
+}
