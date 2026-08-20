@@ -21,6 +21,28 @@ generates the typed path/operation/schema declarations and the Swagger JSON serv
 - Quality: frozen install, Prisma format/validate/generate, format, lint, typecheck, tests, build, production audit,
   Compose validation, API image build, and direct/Caddy HTTP smoke checks.
 
+### Phase 3.1 corrective acceptance (2026-08-20)
+
+- The table-driven runtime matrix exercised the 61-operation frozen inventory: login returned its contracted `200`
+  cookie response, all 60 protected operations rejected missing credentials, every disallowed role pair returned `403`,
+  and every allowed role reached its operation boundary with its actual response validated against the OpenAPI success
+  or Problem Details schema. The matrix passed 163/163 cases on PostgreSQL 18.
+- The full Node 24.19.0 run passed 20 API suites/239 tests, 2 generated-client tests, and the existing Counter Web
+  scaffold test with zero failed or skipped tests. Persistent PostgreSQL cases cover lock/re-read concurrency,
+  multi-level merge, payment races with different idempotency keys, checkout replay/freeze, signed stocktake reports,
+  three-minute cleaning reconciliation, and billing/time/business-date boundaries.
+- Production-like smoke checks verified health and Swagger directly and through Caddy, same-origin login and cookie
+  authentication, Problem Details validation failures, CORS allow/deny behavior, and security headers.
+- Authenticated SSE smoke checks proved an outbox row created after connection was emitted directly and through Caddy,
+  Caddy's first byte was flushed without buffering, the 20-second heartbeat arrived, and reconnect after a decimal
+  `Last-Event-ID` emitted only later rows with stable UUID `eventId` values.
+- Client-side SSE action deduplication remains **DEFERRED** to Phase 4; no backend acceptance statement treats server
+  replay tests as proof of client behavior.
+
+The Prisma PostgreSQL adapter currently triggers a `pg` deprecation warning when its upstream adapter overlaps a
+query. No failing behavior, leaked client, or incorrect result was observed in the full acceptance run. This is a
+**LOW** dependency warning and remains deferred until the pinned Prisma adapter provides a safe upgrade path.
+
 The accepted business flow proves BigInt and Decimal values remain strings, the two checkout timestamps remain paired,
 payment creates a `PAID` immutable invoice atomically with inventory/audit/outbox effects, and retry remains limited to
 PostgreSQL `40P01`/`40001` with bounded random jitter.

@@ -133,21 +133,21 @@ operator. The machine-readable authority for every operation is its OpenAPI `x-r
 
 ## 10. Module summary
 
-| Module     | Contracted boundary                                       | Current implementation status                                              |
-| ---------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Auth       | Login, current account, logout, change password           | `CONTRACTED`; SSE session lookup is `IMPLEMENTED`, full use cases are not. |
-| Users      | OWNER cashier administration                              | `CONTRACTED`                                                               |
-| Operations | Role-aware recovery/bootstrap state                       | `CONTRACTED`                                                               |
-| Shifts     | Current/history/open/opening cash/close                   | `CONTRACTED`                                                               |
-| Rooms      | Map, configuration, maintenance, cleaning                 | `CONTRACTED`                                                               |
-| Sessions   | Open, items, estimate, checkout, transfer, merge, payment | `CONTRACTED`                                                               |
-| Invoices   | Paid invoice reads and Cashier print/reprint              | `CONTRACTED`                                                               |
-| Catalog    | Category/unit/product reads and OWNER writes              | `CONTRACTED`                                                               |
-| Inventory  | Balance reads; OWNER purchases/adjustments/ledger         | `CONTRACTED`                                                               |
-| Reports    | OWNER revenue and inventory reports                       | `CONTRACTED`                                                               |
-| Settings   | OWNER feature flags and surcharge rules                   | `CONTRACTED`                                                               |
-| Events     | Authenticated SSE and replay cursor                       | Stream foundation `IMPLEMENTED`; cursor command `CONTRACTED`               |
-| Audit      | OWNER audit reads                                         | `CONTRACTED`                                                               |
+| Module     | Contracted boundary                                       | Current implementation status |
+| ---------- | --------------------------------------------------------- | ----------------------------- |
+| Auth       | Login, current account, logout, change password           | `IMPLEMENTED`, `TESTED`       |
+| Users      | OWNER cashier administration                              | `IMPLEMENTED`, `TESTED`       |
+| Operations | Role-aware recovery/bootstrap state                       | `IMPLEMENTED`, `TESTED`       |
+| Shifts     | Current/history/open/opening cash/close                   | `IMPLEMENTED`, `TESTED`       |
+| Rooms      | Map, configuration, maintenance, cleaning                 | `IMPLEMENTED`, `TESTED`       |
+| Sessions   | Open, items, estimate, checkout, transfer, merge, payment | `IMPLEMENTED`, `TESTED`       |
+| Invoices   | Paid invoice reads and Cashier print/reprint              | `IMPLEMENTED`, `TESTED`       |
+| Catalog    | Category/unit/product reads and OWNER writes              | `IMPLEMENTED`, `TESTED`       |
+| Inventory  | Balance reads; OWNER purchases/adjustments/ledger         | `IMPLEMENTED`, `TESTED`       |
+| Reports    | OWNER revenue and inventory reports                       | `IMPLEMENTED`, `TESTED`       |
+| Settings   | OWNER feature flags and surcharge rules                   | `IMPLEMENTED`, `TESTED`       |
+| Events     | Authenticated SSE and replay cursor                       | `IMPLEMENTED`, `TESTED`       |
+| Audit      | OWNER audit reads                                         | `IMPLEMENTED`, `TESTED`       |
 
 ## 11. Complete operation matrix
 
