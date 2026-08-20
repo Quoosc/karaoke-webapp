@@ -69,9 +69,9 @@ export class SessionsService {
       request: body,
       responseStatus: 201,
       operation: async (tx, requestId) => {
+        await this.locks.lockOpenShift(tx);
         const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
         if (!shift) throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
-        await this.locks.lockUuidRows(tx, 'shifts', [shift.id]);
         await this.locks.lockUuidRows(tx, 'rooms', [body.roomId]);
         const room = await tx.room.findUnique({
           where: { id: body.roomId },
@@ -128,7 +128,9 @@ export class SessionsService {
           where: { id: room.id },
           data: { state: RoomState.IN_USE, version: { increment: 1 } },
         });
-        for (const d of room.defaultProducts) {
+        for (const d of [...room.defaultProducts].sort((a, b) =>
+          a.productId.localeCompare(b.productId),
+        )) {
           await this.inventory.allocate(tx, {
             sessionId: id,
             productId: d.productId,
@@ -191,7 +193,8 @@ export class SessionsService {
       request: { sessionId, version, body },
       responseStatus: 200,
       operation: async (tx, requestId) => {
-        const session = await this.active(tx, sessionId, version);
+        const session = await this.lockedActive(tx, sessionId, version);
+        await this.ensureCheckoutNotStarted(tx, session.billingRootSessionId);
         const unit = await tx.productUnit.findUnique({
           where: { id: body.productUnitId },
           include: { product: { include: { baseUnit: true } } },
@@ -253,7 +256,8 @@ export class SessionsService {
       request: { sessionId, itemId, version, body },
       responseStatus: 200,
       operation: async (tx, requestId) => {
-        const session = await this.active(tx, sessionId, version);
+        const session = await this.lockedActive(tx, sessionId, version);
+        await this.ensureCheckoutNotStarted(tx, session.billingRootSessionId);
         const item = await tx.sessionItem.findUnique({
           where: { id: itemId },
           include: { product: { include: { units: true } } },
@@ -343,15 +347,31 @@ export class SessionsService {
       request: { sessionId, version, body },
       responseStatus: 200,
       operation: async (tx, requestId) => {
+        const discovered = await tx.roomSession.findUnique({ where: { id: sessionId } });
+        if (!discovered) throw new NotFoundException('Session not found');
+        const group = await tx.roomSession.findMany({
+          where: { billingRootSessionId: discovered.billingRootSessionId },
+          select: { id: true },
+        });
+        const groupIds = group.map((entry) => entry.id);
+        const discoveredSegment = await tx.roomUsageSegment.findFirst({
+          where: { sessionId, endedAt: null },
+          select: { roomId: true },
+        });
+        if (!discoveredSegment) throw new ConflictException({ code: 'ROOM_UNAVAILABLE' });
+        await this.locks.lockOpenShift(tx);
+        const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
+        if (!shift || shift.id !== discovered.shiftId)
+          throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
+        await this.locks.lockUuidRows(tx, 'rooms', [discoveredSegment.roomId, body.targetRoomId]);
+        await this.locks.lockUuidRows(tx, 'sessions', groupIds);
         const session = await this.active(tx, sessionId, version);
-        if (session.checkoutTimeOriginal)
-          throw new ConflictException({ code: 'CHECKOUT_ALREADY_STARTED' });
+        await this.ensureCheckoutNotStarted(tx, session.billingRootSessionId);
         const segment = await tx.roomUsageSegment.findFirst({
           where: { sessionId: session.id, endedAt: null },
         });
-        if (!segment) throw new ConflictException({ code: 'ROOM_UNAVAILABLE' });
-        await this.locks.lockUuidRows(tx, 'rooms', [segment.roomId, body.targetRoomId]);
-        await this.locks.lockUuidRows(tx, 'sessions', [session.id]);
+        if (!segment || segment.roomId !== discoveredSegment.roomId)
+          throw new ConflictException({ code: 'CONCURRENT_MODIFICATION' });
         const target = await tx.room.findUnique({ where: { id: body.targetRoomId } });
         if (!target || !target.isActive || target.state !== RoomState.AVAILABLE)
           throw new ConflictException({ code: 'ROOM_UNAVAILABLE' });
@@ -378,7 +398,7 @@ export class SessionsService {
           data: {
             state: RoomState.CLEANING,
             cleaningStartedAt: now,
-            cleaningDueAt: new Date(now.getTime() + 15 * 60_000),
+            cleaningDueAt: new Date(now.getTime() + 3 * 60_000),
             version: { increment: 1 },
           },
         });
@@ -414,6 +434,41 @@ export class SessionsService {
       request: { targetId, version, body },
       responseStatus: 200,
       operation: async (tx, requestId) => {
+        const [targetDiscovered, sourceDiscovered] = await Promise.all([
+          tx.roomSession.findUnique({ where: { id: targetId } }),
+          tx.roomSession.findUnique({ where: { id: body.sourceSessionId } }),
+        ]);
+        if (!targetDiscovered || !sourceDiscovered)
+          throw new NotFoundException('Session not found');
+        const [targetGroup, sourceGroup] = await Promise.all([
+          tx.roomSession.findMany({
+            where: { billingRootSessionId: targetDiscovered.billingRootSessionId },
+            select: { id: true },
+          }),
+          tx.roomSession.findMany({
+            where: { billingRootSessionId: sourceDiscovered.billingRootSessionId },
+            select: { id: true },
+          }),
+        ]);
+        const allSessionIds = [...targetGroup, ...sourceGroup].map((entry) => entry.id);
+        const openSegments = await tx.roomUsageSegment.findMany({
+          where: { sessionId: { in: allSessionIds }, endedAt: null },
+          select: { roomId: true },
+        });
+        await this.locks.lockOpenShift(tx);
+        const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
+        if (
+          !shift ||
+          shift.id !== targetDiscovered.shiftId ||
+          shift.id !== sourceDiscovered.shiftId
+        )
+          throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
+        await this.locks.lockUuidRows(
+          tx,
+          'rooms',
+          openSegments.map((entry) => entry.roomId),
+        );
+        await this.locks.lockUuidRows(tx, 'sessions', allSessionIds);
         const target = await this.active(tx, targetId, version);
         const source = await this.active(tx, body.sourceSessionId, body.sourceVersion);
         if (
@@ -447,11 +502,15 @@ export class SessionsService {
             data: {
               state: RoomState.CLEANING,
               cleaningStartedAt: now,
-              cleaningDueAt: new Date(now.getTime() + 15 * 60_000),
+              cleaningDueAt: new Date(now.getTime() + 3 * 60_000),
               version: { increment: 1 },
             },
           });
         }
+        await tx.roomSession.updateMany({
+          where: { billingRootSessionId: source.id, id: { not: source.id } },
+          data: { billingRootSessionId: target.id },
+        });
         await tx.roomSession.update({
           where: { id: source.id },
           data: {
@@ -501,6 +560,37 @@ export class SessionsService {
         'Session version is stale',
       );
     return session;
+  }
+
+  private async lockedActive(tx: Prisma.TransactionClient, id: string, version: number) {
+    const discovered = await tx.roomSession.findUnique({ where: { id } });
+    if (!discovered) throw new NotFoundException('Session not found');
+    const group = await tx.roomSession.findMany({
+      where: { billingRootSessionId: discovered.billingRootSessionId },
+      select: { id: true },
+    });
+    const groupIds = group.map((entry) => entry.id);
+    const segments = await tx.roomUsageSegment.findMany({
+      where: { sessionId: { in: groupIds }, endedAt: null },
+      select: { roomId: true },
+    });
+    await this.locks.lockOpenShift(tx);
+    const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
+    if (!shift || shift.id !== discovered.shiftId)
+      throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
+    await this.locks.lockUuidRows(
+      tx,
+      'rooms',
+      segments.map((entry) => entry.roomId),
+    );
+    await this.locks.lockUuidRows(tx, 'sessions', groupIds);
+    return this.active(tx, id, version);
+  }
+
+  private async ensureCheckoutNotStarted(tx: Prisma.TransactionClient, rootId: string) {
+    const root = await tx.roomSession.findUniqueOrThrow({ where: { id: rootId } });
+    if (root.checkoutTimeOriginal)
+      throw new ConflictException({ code: 'CHECKOUT_ALREADY_STARTED' });
   }
   private async touch(tx: Prisma.TransactionClient, rootId: string) {
     await tx.sessionQuote.updateMany({

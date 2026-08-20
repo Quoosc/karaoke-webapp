@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
@@ -14,7 +15,7 @@ import { parseIfMatch } from '../../common/database/command.service';
 import { Role } from '../../generated/prisma/client';
 import { Roles } from '../auth/auth.decorators';
 import type { AuthenticatedRequest } from '../auth/auth.types';
-import { ConfirmPaymentDto } from './invoices.dto';
+import { ConfirmPaymentDto, ListInvoicesQueryDto } from './invoices.dto';
 import { InvoicesService } from './invoices.service';
 @Controller()
 export class InvoicesController {
@@ -35,8 +36,8 @@ export class InvoicesController {
   @Roles(Role.OWNER, Role.CASHIER)
   @Get('invoices')
   @ApiOperation({ operationId: 'listInvoices' })
-  list() {
-    return this.invoices.list();
+  list(@Query() query: ListInvoicesQueryDto) {
+    return this.invoices.list(query);
   }
   @Roles(Role.OWNER, Role.CASHIER)
   @Get('invoices/:invoiceId')

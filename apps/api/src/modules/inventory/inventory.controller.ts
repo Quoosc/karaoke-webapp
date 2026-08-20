@@ -1,9 +1,24 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Role } from '../../generated/prisma/client';
 import { Roles } from '../auth/auth.decorators';
 import type { AuthenticatedRequest } from '../auth/auth.types';
-import { InventoryAdjustmentDto, PurchaseStockDto } from './inventory.dto';
+import {
+  InventoryAdjustmentDto,
+  InventoryBalancesQueryDto,
+  InventoryMovementsQueryDto,
+  PurchaseStockDto,
+} from './inventory.dto';
 import { InventoryService } from './inventory.service';
 @Controller('inventory')
 export class InventoryController {
@@ -11,8 +26,8 @@ export class InventoryController {
   @Roles(Role.OWNER, Role.CASHIER)
   @Get('balances')
   @ApiOperation({ operationId: 'listInventoryBalances' })
-  balances() {
-    return this.inventory.balances();
+  balances(@Query() query: InventoryBalancesQueryDto) {
+    return this.inventory.balances(query);
   }
   @Roles(Role.OWNER)
   @Post('purchases')
@@ -39,7 +54,7 @@ export class InventoryController {
   @Roles(Role.OWNER)
   @Get('movements')
   @ApiOperation({ operationId: 'listInventoryMovements' })
-  movements() {
-    return this.inventory.movements();
+  movements(@Query() query: InventoryMovementsQueryDto) {
+    return this.inventory.movements(query);
   }
 }

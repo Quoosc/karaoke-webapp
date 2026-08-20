@@ -45,6 +45,7 @@ export class SessionsController {
   }
   @Roles(Role.CASHIER)
   @Post(':sessionId/items')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: 'addSessionItem' })
   async item(
     @Req() req: AuthenticatedRequest,
@@ -71,6 +72,7 @@ export class SessionsController {
   }
   @Roles(Role.CASHIER)
   @Post(':sessionId/transfer')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: 'transferSession' })
   async transfer(
     @Req() req: AuthenticatedRequest,
@@ -83,6 +85,7 @@ export class SessionsController {
   }
   @Roles(Role.CASHIER)
   @Post(':sessionId/merge')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: 'mergeSessions' })
   async merge(
     @Req() req: AuthenticatedRequest,

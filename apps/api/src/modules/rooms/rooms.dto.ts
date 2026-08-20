@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -36,4 +36,11 @@ export class UpsertRoomDto {
 export class RoomMaintenanceDto {
   @IsBoolean() enabled!: boolean;
   @IsOptional() @IsString() @Length(0, 1000) note?: string | null;
+}
+
+export class RoomMapQueryDto {
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
+  @IsBoolean()
+  includeInactive = false;
 }

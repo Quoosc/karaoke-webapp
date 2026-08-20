@@ -1,5 +1,20 @@
-import { IsEnum, IsString, IsUUID, Length, Matches } from 'class-validator';
-import { GlobalStockLocation, InventoryMovementType } from '../../generated/prisma/client';
+import { IsEnum, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
+import {
+  GlobalStockLocation,
+  InventoryLocation,
+  InventoryMovementType,
+} from '../../generated/prisma/client';
+import { PaginationQueryDto } from '../../common/http/query.dto';
+
+export class InventoryBalancesQueryDto {
+  @IsOptional() @IsUUID() productId?: string;
+  @IsOptional() @IsEnum(InventoryLocation) location?: InventoryLocation;
+}
+
+export class InventoryMovementsQueryDto extends PaginationQueryDto {
+  @IsOptional() @IsUUID() productId?: string;
+  @IsOptional() @IsEnum(InventoryMovementType) movementType?: InventoryMovementType;
+}
 
 export class PurchaseStockDto {
   @IsUUID() productId!: string;

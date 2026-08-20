@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -8,11 +8,23 @@ import {
   IsString,
   IsUUID,
   Length,
+  IsOptional,
+  MaxLength,
   Matches,
   ValidateNested,
 } from 'class-validator';
 
 import { StockPolicy } from '../../generated/prisma/client';
+import { PaginationQueryDto } from '../../common/http/query.dto';
+
+export class ListProductsQueryDto extends PaginationQueryDto {
+  @IsOptional() @IsString() @MaxLength(120) query?: string;
+  @IsOptional() @IsUUID() categoryId?: string;
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
+  @IsBoolean()
+  active?: boolean;
+}
 
 export class UpsertCategoryDto {
   @IsString()

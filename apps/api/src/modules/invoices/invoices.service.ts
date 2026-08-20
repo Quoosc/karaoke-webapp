@@ -5,6 +5,7 @@ import { CommandService } from '../../common/database/command.service';
 import { LockService } from '../../common/database/lock.service';
 import { OutboxService } from '../../common/database/outbox.service';
 import { DomainException } from '../../common/http/domain.exception';
+import { optionalBusinessDateRange, pageResult, requireCursor } from '../../common/http/query.dto';
 import { PrismaService } from '../../database/prisma.service';
 import {
   InvoiceStatus,
@@ -14,12 +15,13 @@ import {
   SegmentEndedReason,
   SessionCompletionReason,
   SessionStatus,
+  ShiftStatus,
 } from '../../generated/prisma/client';
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
 import { BillingService } from '../billing/billing.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { invoiceView } from './invoice.mapper';
-import type { ConfirmPaymentDto } from './invoices.dto';
+import type { ConfirmPaymentDto, ListInvoicesQueryDto } from './invoices.dto';
 
 @Injectable()
 export class InvoicesService {
@@ -39,12 +41,34 @@ export class InvoicesService {
       itemLines: { orderBy: { createdAt: 'asc' } },
     } as const;
   }
-  async list() {
+  async list(query: ListInvoicesQueryDto) {
+    const cursor = requireCursor(
+      query.cursor,
+      query.cursor ? await this.prisma.invoice.findUnique({ where: { id: query.cursor } }) : null,
+    );
     const values = await this.prisma.invoice.findMany({
+      where: {
+        ...(query.fromBusinessDate || query.toBusinessDate
+          ? {
+              businessDate: optionalBusinessDateRange(query.fromBusinessDate, query.toBusinessDate),
+            }
+          : {}),
+        ...(query.paymentMethod ? { paymentMethod: query.paymentMethod } : {}),
+        ...(cursor
+          ? {
+              OR: [
+                { paidAt: { lt: cursor.paidAt } },
+                { paidAt: cursor.paidAt, id: { lt: cursor.id } },
+              ],
+            }
+          : {}),
+      },
       include: this.include(),
       orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
+      take: query.limit + 1,
     });
-    return { data: values.map(invoiceView), page: { nextCursor: null } };
+    const page = pageResult(values, query.limit, (value) => value.id);
+    return { ...page, data: page.data.map(invoiceView) };
   }
   async get(id: string) {
     const value = await this.prisma.invoice.findUnique({ where: { id }, include: this.include() });
@@ -65,6 +89,27 @@ export class InvoicesService {
       request: { sessionId, version, body },
       responseStatus: 201,
       operation: async (tx, requestId) => {
+        const discovered = await tx.roomSession.findUnique({ where: { id: sessionId } });
+        if (!discovered) throw new NotFoundException('Session not found');
+        const discoveredGroup = await tx.roomSession.findMany({
+          where: { billingRootSessionId: discovered.billingRootSessionId },
+          select: { id: true },
+        });
+        const discoveredIds = discoveredGroup.map((entry) => entry.id);
+        const discoveredSegments = await tx.roomUsageSegment.findMany({
+          where: { sessionId: { in: discoveredIds } },
+          select: { roomId: true },
+        });
+        await this.locks.lockOpenShift(tx);
+        const openShift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
+        if (!openShift || openShift.id !== discovered.shiftId)
+          throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
+        await this.locks.lockUuidRows(
+          tx,
+          'rooms',
+          discoveredSegments.map((entry) => entry.roomId),
+        );
+        await this.locks.lockUuidRows(tx, 'sessions', discoveredIds);
         const requested = await tx.roomSession.findUnique({ where: { id: sessionId } });
         if (!requested) throw new NotFoundException('Session not found');
         const root = await tx.roomSession.findUniqueOrThrow({
@@ -82,15 +127,17 @@ export class InvoicesService {
           throw new ConflictException({ code: 'CHECKOUT_NOT_STARTED' });
         if (!root.selectedPaymentMethod || root.selectedPaymentMethod !== body.paymentMethod)
           throw new ConflictException({ code: 'TOTAL_CHANGED', message: 'Payment method changed' });
-        const group = await tx.roomSession.findMany({ where: { billingRootSessionId: root.id } });
+        const group = await tx.roomSession.findMany({
+          where: { billingRootSessionId: root.id },
+          orderBy: { id: 'asc' },
+        });
         const ids = group.map((v) => v.id);
-        const segments = await tx.roomUsageSegment.findMany({ where: { sessionId: { in: ids } } });
-        await this.locks.lockUuidRows(
-          tx,
-          'rooms',
-          segments.filter((v) => !v.endedAt).map((v) => v.roomId),
-        );
-        await this.locks.lockUuidRows(tx, 'sessions', ids);
+        if (ids.length !== discoveredIds.length || ids.some((id) => !discoveredIds.includes(id)))
+          throw new ConflictException({ code: 'CONCURRENT_MODIFICATION' });
+        const segments = await tx.roomUsageSegment.findMany({
+          where: { sessionId: { in: ids } },
+          orderBy: [{ sessionId: 'asc' }, { sequenceNo: 'asc' }],
+        });
         const quote = await this.billing.calculate(
           tx,
           root.id,
@@ -163,13 +210,16 @@ export class InvoicesService {
               data: {
                 state: RoomState.CLEANING,
                 cleaningStartedAt: paidAt,
-                cleaningDueAt: new Date(paidAt.getTime() + 15 * 60_000),
+                cleaningDueAt: new Date(paidAt.getTime() + 3 * 60_000),
                 version: { increment: 1 },
               },
             });
           }
         }
-        const items = await tx.sessionItem.findMany({ where: { sessionId: { in: ids } } });
+        const items = await tx.sessionItem.findMany({
+          where: { sessionId: { in: ids } },
+          orderBy: [{ productId: 'asc' }, { sessionId: 'asc' }, { id: 'asc' }],
+        });
         for (const item of items) {
           await tx.invoiceItemLine.create({
             data: {

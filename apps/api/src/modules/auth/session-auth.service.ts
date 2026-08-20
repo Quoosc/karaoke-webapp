@@ -8,12 +8,6 @@ import { Role } from '../../generated/prisma/client';
 import { cookieValue } from './cookie';
 import type { AuthenticatedPrincipal } from './auth.types';
 
-function bearerValue(header: string | string[] | undefined): string | undefined {
-  const value = Array.isArray(header) ? header[0] : header;
-  const match = value ? /^Bearer\s+(.+)$/i.exec(value.trim()) : null;
-  return match?.[1];
-}
-
 @Injectable()
 export class SessionAuthService {
   constructor(
@@ -25,9 +19,9 @@ export class SessionAuthService {
     authorization?: string | string[] | undefined;
     cookie?: string | undefined;
   }): string | undefined {
-    return (
-      bearerValue(headers.authorization) ??
-      cookieValue(headers.cookie, this.config.get<string>('SESSION_COOKIE_NAME', 'karaoke_session'))
+    return cookieValue(
+      headers.cookie,
+      this.config.get<string>('SESSION_COOKIE_NAME', 'karaoke_session'),
     );
   }
 

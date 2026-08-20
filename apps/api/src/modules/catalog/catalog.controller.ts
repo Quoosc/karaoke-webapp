@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Req,
+  Query,
 } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 
@@ -16,7 +17,12 @@ import { parseIfMatch } from '../../common/database/command.service';
 import { Role } from '../../generated/prisma/client';
 import { Roles } from '../auth/auth.decorators';
 import type { AuthenticatedRequest } from '../auth/auth.types';
-import { UpsertCategoryDto, UpsertProductDto, UpsertUnitDto } from './catalog.dto';
+import {
+  ListProductsQueryDto,
+  UpsertCategoryDto,
+  UpsertProductDto,
+  UpsertUnitDto,
+} from './catalog.dto';
 import { CatalogService } from './catalog.service';
 
 @Controller()
@@ -90,8 +96,8 @@ export class CatalogController {
   @Roles(Role.OWNER, Role.CASHIER)
   @Get('products')
   @ApiOperation({ operationId: 'listProducts' })
-  products() {
-    return this.catalog.listProducts();
+  products(@Query() query: ListProductsQueryDto) {
+    return this.catalog.listProducts(query);
   }
 
   @Roles(Role.OWNER)

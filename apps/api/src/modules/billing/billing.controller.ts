@@ -1,4 +1,14 @@
-import { Body, Controller, Headers, Param, Post, Put, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Put,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { parseIfMatch } from '../../common/database/command.service';
 import { Role } from '../../generated/prisma/client';
@@ -10,14 +20,20 @@ import { BillingService } from './billing.service';
 @Controller('sessions/:sessionId')
 export class BillingController {
   constructor(private readonly billing: BillingService) {}
-  @Post('estimate') @ApiOperation({ operationId: 'calculateEstimate' }) async estimate(
+  @Post('estimate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ operationId: 'calculateEstimate' })
+  async estimate(
     @Req() req: AuthenticatedRequest,
     @Param('sessionId') id: string,
     @Headers('idempotency-key') key: string,
   ) {
     return (await this.billing.estimate(req.user, id, key)).body;
   }
-  @Post('checkout') @ApiOperation({ operationId: 'startCheckout' }) async checkout(
+  @Post('checkout')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ operationId: 'startCheckout' })
+  async checkout(
     @Req() req: AuthenticatedRequest,
     @Param('sessionId') id: string,
     @Headers('if-match') match: string | undefined,
@@ -25,7 +41,10 @@ export class BillingController {
   ) {
     return (await this.billing.checkout(req.user, id, parseIfMatch(match), key)).body;
   }
-  @Post('time-adjustment') @ApiOperation({ operationId: 'adjustSessionTime' }) async adjust(
+  @Post('time-adjustment')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ operationId: 'adjustSessionTime' })
+  async adjust(
     @Req() req: AuthenticatedRequest,
     @Param('sessionId') id: string,
     @Headers('if-match') match: string | undefined,

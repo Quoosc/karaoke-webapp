@@ -28,6 +28,10 @@ export function sortUniqueUuidIds(ids: readonly string[]) {
 
 @Injectable()
 export class LockService {
+  async lockOpenShift(tx: TransactionClient) {
+    await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(7520250813)`);
+  }
+
   async lockUuidRows(tx: TransactionClient, table: LockableTable, ids: readonly string[]) {
     if (ids.length === 0) return [] as Array<{ id: string }>;
     const uniqueSortedIds = sortUniqueUuidIds(ids);

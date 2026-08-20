@@ -2,11 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../common/database/audit.service';
 import { CommandService } from '../../common/database/command.service';
+import { LockService } from '../../common/database/lock.service';
 import { OutboxService } from '../../common/database/outbox.service';
 import type { TransactionClient } from '../../common/database/transaction.service';
 import { DomainException } from '../../common/http/domain.exception';
 import { PrismaService } from '../../database/prisma.service';
-import { PaymentMethod, Prisma, QuoteType, SessionStatus } from '../../generated/prisma/client';
+import {
+  PaymentMethod,
+  Prisma,
+  QuoteType,
+  SessionStatus,
+  ShiftStatus,
+} from '../../generated/prisma/client';
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
 import { quoteView, sessionSummary } from '../sessions/session.mapper';
 import type { AdjustTimeDto } from './billing.dto';
@@ -17,6 +24,7 @@ export class BillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly commands: CommandService,
+    private readonly locks: LockService,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
   ) {}
@@ -42,8 +50,21 @@ export class BillingService {
       responseStatus: 200,
       operation: async (tx, requestId) => {
         const root = await this.activeRoot(tx, sessionId, version);
-        if (root.checkoutTimeOriginal)
-          throw new ConflictException({ code: 'CHECKOUT_ALREADY_STARTED' });
+        if (root.checkoutTimeOriginal) {
+          const quote = await tx.sessionQuote.findFirstOrThrow({
+            where: {
+              billingRootSessionId: root.id,
+              quoteType: QuoteType.CHECKOUT,
+              isCurrent: true,
+            },
+            orderBy: { calculatedAt: 'desc' },
+          });
+          return {
+            session: sessionSummary(root),
+            paymentMethod: root.selectedPaymentMethod,
+            quote: quoteView(quote, root.surchargeRateBpsSnapshot),
+          };
+        }
         const now = new Date();
         const updated = await tx.roomSession.update({
           where: { id: root.id },
@@ -244,6 +265,28 @@ export class BillingService {
     return quoteView(value, root.surchargeRateBpsSnapshot);
   }
   private async activeRoot(tx: TransactionClient, id: string, version?: number) {
+    const discovered = await tx.roomSession.findUnique({ where: { id } });
+    if (!discovered) throw new NotFoundException('Session not found');
+    const rootId = discovered.billingRootSessionId;
+    const group = await tx.roomSession.findMany({
+      where: { billingRootSessionId: rootId },
+      select: { id: true },
+    });
+    const groupIds = group.map((entry) => entry.id);
+    const segments = await tx.roomUsageSegment.findMany({
+      where: { sessionId: { in: groupIds }, endedAt: null },
+      select: { roomId: true },
+    });
+    await this.locks.lockOpenShift(tx);
+    const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
+    if (!shift || shift.id !== discovered.shiftId)
+      throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
+    await this.locks.lockUuidRows(
+      tx,
+      'rooms',
+      segments.map((entry) => entry.roomId),
+    );
+    await this.locks.lockUuidRows(tx, 'sessions', groupIds);
     const requested = await tx.roomSession.findUnique({ where: { id } });
     if (!requested) throw new NotFoundException('Session not found');
     const root =

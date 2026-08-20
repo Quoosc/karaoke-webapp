@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
@@ -16,14 +17,16 @@ import { parseIfMatch } from '../../common/database/command.service';
 import { Role } from '../../generated/prisma/client';
 import { Roles } from '../auth/auth.decorators';
 import type { AuthenticatedRequest } from '../auth/auth.types';
-import { RoomMaintenanceDto, UpsertRoomDto } from './rooms.dto';
+import { RoomMaintenanceDto, RoomMapQueryDto, UpsertRoomDto } from './rooms.dto';
 import { RoomsService } from './rooms.service';
 
 @Controller('rooms')
 export class RoomsController {
   constructor(private readonly rooms: RoomsService) {}
-  @Roles(Role.OWNER, Role.CASHIER) @Get('map') @ApiOperation({ operationId: 'getRoomMap' }) map() {
-    return this.rooms.map();
+  @Roles(Role.OWNER, Role.CASHIER) @Get('map') @ApiOperation({ operationId: 'getRoomMap' }) map(
+    @Query() query: RoomMapQueryDto,
+  ) {
+    return this.rooms.map(query.includeInactive);
   }
   @Roles(Role.OWNER, Role.CASHIER) @Get() @ApiOperation({ operationId: 'listRooms' }) list() {
     return this.rooms.list();
@@ -55,6 +58,7 @@ export class RoomsController {
   }
   @Roles(Role.OWNER)
   @Post(':roomId/maintenance')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: 'setRoomMaintenance' })
   async maintenance(
     @Req() req: AuthenticatedRequest,
@@ -67,6 +71,7 @@ export class RoomsController {
   }
   @Roles(Role.CASHIER)
   @Post(':roomId/cleaning/complete')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: 'completeCleaning' })
   async cleaning(
     @Req() req: AuthenticatedRequest,

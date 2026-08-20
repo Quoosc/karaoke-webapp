@@ -6,10 +6,16 @@ import { AuditService } from '../../common/database/audit.service';
 import { CommandService } from '../../common/database/command.service';
 import { isUniqueViolation } from '../../common/database/database-errors';
 import { DomainException } from '../../common/http/domain.exception';
+import { pageResult, requireCursor } from '../../common/http/query.dto';
 import { PrismaService } from '../../database/prisma.service';
 import type { Product, ProductCategory, ProductUnit, Unit } from '../../generated/prisma/client';
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
-import type { UpsertCategoryDto, UpsertProductDto, UpsertUnitDto } from './catalog.dto';
+import type {
+  ListProductsQueryDto,
+  UpsertCategoryDto,
+  UpsertProductDto,
+  UpsertUnitDto,
+} from './catalog.dto';
 
 const categoryView = (value: ProductCategory) => ({
   id: value.id,
@@ -68,12 +74,39 @@ export class CatalogService {
     return { data: (await this.prisma.unit.findMany({ orderBy: { code: 'asc' } })).map(unitView) };
   }
 
-  async listProducts() {
+  async listProducts(query: ListProductsQueryDto) {
+    const cursor = requireCursor(
+      query.cursor,
+      query.cursor ? await this.prisma.product.findUnique({ where: { id: query.cursor } }) : null,
+    );
     const data = await this.prisma.product.findMany({
+      where: {
+        ...(query.query
+          ? {
+              OR: [
+                { name: { contains: query.query.trim(), mode: 'insensitive' as const } },
+                { sku: { contains: query.query.trim(), mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+        ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+        ...(query.active === undefined ? {} : { isActive: query.active }),
+        ...(cursor
+          ? {
+              AND: [
+                {
+                  OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }],
+                },
+              ],
+            }
+          : {}),
+      },
       include: { units: { include: { unit: true }, orderBy: { createdAt: 'asc' } } },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: query.limit + 1,
     });
-    return { data: data.map(productView), page: { nextCursor: null } };
+    const page = pageResult(data, query.limit, (value) => value.id);
+    return { ...page, data: page.data.map(productView) };
   }
 
   async getProduct(id: string) {

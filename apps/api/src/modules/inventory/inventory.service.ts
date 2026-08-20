@@ -5,6 +5,7 @@ import { CommandService } from '../../common/database/command.service';
 import { OutboxService } from '../../common/database/outbox.service';
 import type { TransactionClient } from '../../common/database/transaction.service';
 import { DomainException } from '../../common/http/domain.exception';
+import { pageResult, requireCursor } from '../../common/http/query.dto';
 import { PrismaService } from '../../database/prisma.service';
 import {
   GlobalStockLocation,
@@ -15,7 +16,12 @@ import {
   type InventoryMovement,
 } from '../../generated/prisma/client';
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
-import type { InventoryAdjustmentDto, PurchaseStockDto } from './inventory.dto';
+import type {
+  InventoryAdjustmentDto,
+  InventoryBalancesQueryDto,
+  InventoryMovementsQueryDto,
+  PurchaseStockDto,
+} from './inventory.dto';
 
 export const movementView = (m: InventoryMovement) => ({
   id: m.id,
@@ -38,11 +44,12 @@ export class InventoryService {
     private readonly outbox: OutboxService,
   ) {}
 
-  async balances() {
+  async balances(query: InventoryBalancesQueryDto) {
     const [products, global, allocated] = await Promise.all([
       this.prisma.product.findMany({
+        ...(query.productId ? { where: { id: query.productId } } : {}),
         include: { baseUnit: true, units: true },
-        orderBy: { name: 'asc' },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.stockBalance.findMany(),
       this.prisma.sessionStockBalance.groupBy({
@@ -50,40 +57,63 @@ export class InventoryService {
         _sum: { quantityBaseUnits: true },
       }),
     ]);
+    const data = products.map((p) => {
+      const main =
+          global.find((v) => v.productId === p.id && v.location === GlobalStockLocation.MAIN_STOCK)
+            ?.quantityBaseUnits ?? 0n,
+        loose =
+          global.find((v) => v.productId === p.id && v.location === GlobalStockLocation.LOOSE_STOCK)
+            ?.quantityBaseUnits ?? 0n,
+        room = allocated.find((v) => v.productId === p.id)?._sum.quantityBaseUnits ?? 0n,
+        sealed = p.units.find((u) => u.isSealedPackage && u.isActive);
+      return {
+        productId: p.id,
+        productName: p.name,
+        baseUnitName: p.baseUnit.name,
+        mainStockBaseUnits: main.toString(),
+        roomAllocatedBaseUnits: room.toString(),
+        looseStockBaseUnits: loose.toString(),
+        sealedPackagesAvailable: sealed ? (main / sealed.factorToBase).toString() : null,
+        sealedPackageSize: sealed?.factorToBase.toString() ?? null,
+      };
+    });
     return {
-      data: products.map((p) => {
-        const main =
-            global.find(
-              (v) => v.productId === p.id && v.location === GlobalStockLocation.MAIN_STOCK,
-            )?.quantityBaseUnits ?? 0n,
-          loose =
-            global.find(
-              (v) => v.productId === p.id && v.location === GlobalStockLocation.LOOSE_STOCK,
-            )?.quantityBaseUnits ?? 0n,
-          room = allocated.find((v) => v.productId === p.id)?._sum.quantityBaseUnits ?? 0n,
-          sealed = p.units.find((u) => u.isSealedPackage && u.isActive);
-        return {
-          productId: p.id,
-          productName: p.name,
-          baseUnitName: p.baseUnit.name,
-          mainStockBaseUnits: main.toString(),
-          roomAllocatedBaseUnits: room.toString(),
-          looseStockBaseUnits: loose.toString(),
-          sealedPackagesAvailable: sealed ? (main / sealed.factorToBase).toString() : null,
-          sealedPackageSize: sealed?.factorToBase.toString() ?? null,
-        };
-      }),
+      data: query.location
+        ? data.filter((value) => {
+            if (query.location === InventoryLocation.MAIN_STOCK)
+              return BigInt(value.mainStockBaseUnits) > 0n;
+            if (query.location === InventoryLocation.ROOM_ALLOCATED)
+              return BigInt(value.roomAllocatedBaseUnits) > 0n;
+            return BigInt(value.looseStockBaseUnits) > 0n;
+          })
+        : data,
     };
   }
-  async movements() {
-    return {
-      data: (
-        await this.prisma.inventoryMovement.findMany({
-          orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
-        })
-      ).map(movementView),
-      page: { nextCursor: null },
-    };
+  async movements(query: InventoryMovementsQueryDto) {
+    const cursor = requireCursor(
+      query.cursor,
+      query.cursor
+        ? await this.prisma.inventoryMovement.findUnique({ where: { id: query.cursor } })
+        : null,
+    );
+    const rows = await this.prisma.inventoryMovement.findMany({
+      where: {
+        ...(query.productId ? { productId: query.productId } : {}),
+        ...(query.movementType ? { movementType: query.movementType } : {}),
+        ...(cursor
+          ? {
+              OR: [
+                { occurredAt: { lt: cursor.occurredAt } },
+                { occurredAt: cursor.occurredAt, id: { lt: cursor.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+      take: query.limit + 1,
+    });
+    const page = pageResult(rows, query.limit, (value) => value.id);
+    return { ...page, data: page.data.map(movementView) };
   }
 
   purchase(principal: AuthenticatedPrincipal, key: string, body: PurchaseStockDto) {

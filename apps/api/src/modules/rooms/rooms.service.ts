@@ -4,6 +4,7 @@ import { ConflictException, HttpStatus, Injectable, NotFoundException } from '@n
 
 import { AuditService } from '../../common/database/audit.service';
 import { CommandService } from '../../common/database/command.service';
+import { LockService } from '../../common/database/lock.service';
 import { isUniqueViolation } from '../../common/database/database-errors';
 import { OutboxService } from '../../common/database/outbox.service';
 import { DomainException } from '../../common/http/domain.exception';
@@ -45,6 +46,7 @@ export class RoomsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly commands: CommandService,
+    private readonly locks: LockService,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
   ) {}
@@ -67,8 +69,9 @@ export class RoomsService {
     return roomView(room);
   }
 
-  async map() {
+  async map(includeInactive = false) {
     const rooms = await this.prisma.room.findMany({
+      ...(!includeInactive ? { where: { isActive: true } } : {}),
       include: {
         ...this.include(),
         segments: { where: { endedAt: null }, take: 1, include: { session: true } },
@@ -263,6 +266,7 @@ export class RoomsService {
       request: { roomId, version, ...request },
       responseStatus: 200,
       operation: async (tx, requestId) => {
+        await this.locks.lockUuidRows(tx, 'rooms', [roomId]);
         const room = await tx.room.findUnique({ where: { id: roomId } });
         if (!room) throw new NotFoundException('Room not found');
         if (room.version !== version) this.stale();

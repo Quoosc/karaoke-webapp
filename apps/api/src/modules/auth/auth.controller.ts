@@ -29,6 +29,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: 'login' })
   async login(@Body() body: LoginDto, @Res({ passthrough: true }) reply: FastifyReply) {
     const result = await this.auth.login(body.username, body.password);

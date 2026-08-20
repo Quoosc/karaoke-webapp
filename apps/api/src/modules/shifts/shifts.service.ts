@@ -8,15 +8,18 @@ import { CommandService } from '../../common/database/command.service';
 import { postgresErrorCode } from '../../common/database/database-errors';
 import { OutboxService } from '../../common/database/outbox.service';
 import { DomainException } from '../../common/http/domain.exception';
+import { optionalBusinessDateRange, pageResult, requireCursor } from '../../common/http/query.dto';
 import { PrismaService } from '../../database/prisma.service';
 import {
   PaymentMethod,
   Prisma,
+  RoomState,
   SessionStatus,
   ShiftStatus,
   type Shift,
 } from '../../generated/prisma/client';
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
+import type { ListShiftsQueryDto } from './shifts.dto';
 
 export function shiftView(value: Shift) {
   return {
@@ -54,11 +57,32 @@ export class ShiftsService {
     const value = await this.prisma.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
     return { data: value ? shiftView(value) : null };
   }
-  async list() {
+  async list(query: ListShiftsQueryDto) {
+    const cursor = requireCursor(
+      query.cursor,
+      query.cursor ? await this.prisma.shift.findUnique({ where: { id: query.cursor } }) : null,
+    );
     const values = await this.prisma.shift.findMany({
+      where: {
+        ...(query.fromBusinessDate || query.toBusinessDate
+          ? {
+              businessDate: optionalBusinessDateRange(query.fromBusinessDate, query.toBusinessDate),
+            }
+          : {}),
+        ...(cursor
+          ? {
+              OR: [
+                { openedAt: { lt: cursor.openedAt } },
+                { openedAt: cursor.openedAt, id: { lt: cursor.id } },
+              ],
+            }
+          : {}),
+      },
       orderBy: [{ openedAt: 'desc' }, { id: 'desc' }],
+      take: query.limit + 1,
     });
-    return { data: values.map(shiftView), page: { nextCursor: null } };
+    const page = pageResult(values, query.limit, (value) => value.id);
+    return { ...page, data: page.data.map(shiftView) };
   }
   async get(id: string) {
     const value = await this.prisma.shift.findUnique({ where: { id } });
@@ -149,11 +173,41 @@ export class ShiftsService {
   async preview() {
     const shift = await this.prisma.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
     if (!shift) throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
-    const blockers = (await this.prisma.roomSession.count({
+    const activeSessions = await this.prisma.roomSession.findMany({
       where: { shiftId: shift.id, status: SessionStatus.ACTIVE },
-    }))
-      ? ['ACTIVE_SESSIONS']
-      : [];
+      select: {
+        id: true,
+        checkoutTimeOriginal: true,
+        segments: { where: { endedAt: null }, select: { roomId: true }, take: 1 },
+      },
+      orderBy: { id: 'asc' },
+    });
+    const blockers: Array<{
+      code: 'ACTIVE_SESSION' | 'ROOM_IN_USE' | 'CHECKOUT_AWAITING_PAYMENT';
+      roomId: string | null;
+      sessionId: string | null;
+    }> = activeSessions.map((session) => ({
+      code: session.checkoutTimeOriginal ? 'CHECKOUT_AWAITING_PAYMENT' : 'ACTIVE_SESSION',
+      roomId: session.segments[0]?.roomId ?? null,
+      sessionId: session.id,
+    }));
+    const representedRoomIds = new Set(
+      blockers.flatMap((blocker) => (blocker.roomId ? [blocker.roomId] : [])),
+    );
+    const inUseRooms = await this.prisma.room.findMany({
+      where: { state: RoomState.IN_USE },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    blockers.push(
+      ...inUseRooms
+        .filter((room) => !representedRoomIds.has(room.id))
+        .map((room) => ({
+          code: 'ROOM_IN_USE' as const,
+          roomId: room.id,
+          sessionId: null,
+        })),
+    );
     const totals = await this.totals(this.prisma, shift.id);
     return {
       shiftId: shift.id,
