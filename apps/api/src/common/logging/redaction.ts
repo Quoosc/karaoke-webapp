@@ -1,0 +1,16 @@
+export const LOG_REDACTION_PATHS = [
+  'req.url',
+  'req.headers.authorization',
+  'req.headers.cookie',
+  'req.headers["x-csrf-token"]',
+  'req.body.password',
+  'req.body.currentPassword',
+  'req.body.newPassword',
+  'req.body.confirmation',
+  'req.body.token',
+  'req.body.accessToken',
+  'req.body.refreshToken',
+  'req.query.token',
+  'req.headers["x-access-token"]',
+  'res.headers["set-cookie"]',
+] as const;

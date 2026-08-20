@@ -3,8 +3,10 @@ import { HealthCheck, HealthCheckService, type HealthCheckResult } from '@nestjs
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { DatabaseHealthIndicator } from './database-health.indicator';
+import { Public } from '../modules/auth/auth.decorators';
 
 @ApiTags('health')
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(

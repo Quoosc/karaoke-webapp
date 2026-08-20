@@ -1,6 +1,7 @@
 import { Controller, Get, NotFoundException } from '@nestjs/common';
 
 import { PrismaService } from '../database/prisma.service';
+import { Public } from '../modules/auth/auth.decorators';
 
 type ExactValueProbe = {
   identityNo: bigint;
@@ -9,6 +10,7 @@ type ExactValueProbe = {
 };
 
 @Controller('__test')
+@Public()
 export class TestOnlyController {
   constructor(private readonly prisma: PrismaService) {}
 

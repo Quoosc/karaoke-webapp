@@ -9,6 +9,7 @@ import { PrismaModule } from './database/prisma.module';
 import { HealthModule } from './health/health.module';
 import { CommonModule } from './common/common.module';
 import { securityHeadersMiddleware } from './common/http/security-headers.middleware';
+import { LOG_REDACTION_PATHS } from './common/logging/redaction';
 import { AuthModule } from './modules/auth/auth.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { BillingModule } from './modules/billing/billing.module';
@@ -51,22 +52,7 @@ const testOnlyImports = shouldEnableTestOnlyRoutes() ? [TestOnlyModule] : [];
               return (Array.isArray(supplied) ? supplied[0] : supplied) ?? randomUUID();
             },
             redact: {
-              paths: [
-                'req.url',
-                'req.headers.authorization',
-                'req.headers.cookie',
-                'req.headers["x-csrf-token"]',
-                'req.body.password',
-                'req.body.currentPassword',
-                'req.body.newPassword',
-                'req.body.confirmation',
-                'req.body.token',
-                'req.body.accessToken',
-                'req.body.refreshToken',
-                'req.query.token',
-                'req.headers["x-access-token"]',
-                'res.headers["set-cookie"]',
-              ],
+              paths: [...LOG_REDACTION_PATHS],
               censor: '[Redacted]',
             },
             ...(isDevelopment

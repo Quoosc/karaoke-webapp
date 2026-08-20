@@ -4,6 +4,20 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import { IdempotencyStatus, Prisma } from '../../generated/prisma/client';
 
 import type { TransactionClient } from './transaction.service';
+import { serializeExactValues } from '../serialization/exact-values';
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(',')}]`;
+  }
+  return `{${Object.entries(value)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
+    .join(',')}}`;
+}
 
 export type IdempotencyClaim =
   | { kind: 'new'; recordId: string }
@@ -14,7 +28,7 @@ export type IdempotencyClaim =
 export class IdempotencyService {
   hashRequest(body: unknown): Uint8Array<ArrayBuffer> {
     return createHash('sha256')
-      .update(JSON.stringify(body))
+      .update(canonicalJson(body))
       .digest() as unknown as Uint8Array<ArrayBuffer>;
   }
 
@@ -25,6 +39,9 @@ export class IdempotencyService {
     requestHash: Uint8Array<ArrayBuffer>,
     now = new Date(),
   ): Promise<IdempotencyClaim> {
+    await tx.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${scope}:${key}`}, 0))`,
+    );
     const existing = await tx.idempotencyRecord.findFirst({
       where: { scope, idempotencyKey: key },
     });
@@ -44,7 +61,7 @@ export class IdempotencyService {
     }
 
     if (!Buffer.from(existing.requestHash).equals(requestHash)) {
-      throw new ConflictException({ code: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' });
+      throw new ConflictException({ code: 'IDEMPOTENCY_KEY_REUSED' });
     }
     if (existing.status === IdempotencyStatus.COMPLETED) {
       return {
@@ -62,7 +79,7 @@ export class IdempotencyService {
       data: {
         status: IdempotencyStatus.COMPLETED,
         responseStatus,
-        responseBody: responseBody as Prisma.InputJsonValue,
+        responseBody: serializeExactValues(responseBody) as Prisma.InputJsonValue,
         lockedUntil: new Date(),
       },
     });

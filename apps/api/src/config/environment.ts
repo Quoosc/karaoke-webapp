@@ -56,6 +56,12 @@ export class EnvironmentVariables {
   @IsString()
   @Matches(/^X-[A-Za-z0-9-]{1,80}$/)
   CSRF_HEADER_NAME = 'X-CSRF-Token';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(5)
+  @Max(43_200)
+  SESSION_TTL_MINUTES = 720;
 }
 
 export function validateEnvironment(configuration: Record<string, unknown>) {

@@ -4,7 +4,7 @@ export function serializeExactValues(value: unknown): unknown {
   }
 
   if (value instanceof Date) {
-    return value;
+    return value.toISOString();
   }
 
   if (Array.isArray(value)) {

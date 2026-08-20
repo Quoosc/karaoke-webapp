@@ -1,5 +1,4 @@
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { ExecutionContext, HttpStatus } from '@nestjs/common';
 
 import { Role } from '../../generated/prisma/client';
 import { SseAuthGuard } from './sse-auth.guard';
@@ -12,33 +11,47 @@ function context(headers: Record<string, string>): ExecutionContext {
 }
 
 describe('SseAuthGuard', () => {
-  const config = new ConfigService({ SESSION_COOKIE_NAME: 'karaoke_session' });
-  const findFirst = jest.fn();
-  const prisma = { authSession: { findFirst } } as never;
-  const guard = new SseAuthGuard(prisma, config);
+  const authenticate = jest.fn();
+  const tokenFromHeaders = jest.fn(
+    (headers: Record<string, string>) =>
+      headers.authorization?.replace(/^Bearer /, '') ??
+      headers.cookie?.replace('karaoke_session=', ''),
+  );
+  const guard = new SseAuthGuard({ authenticate, tokenFromHeaders } as never);
 
-  beforeEach(() => findFirst.mockReset());
+  beforeEach(() => authenticate.mockReset());
 
   it.each([
-    ['unauthenticated', {}],
+    ['missing', {}],
+    ['invalid', { authorization: 'Bearer invalid-token' }],
     ['revoked', { authorization: 'Bearer revoked-token' }],
     ['expired', { authorization: 'Bearer expired-token' }],
     ['inactive user', { authorization: 'Bearer inactive-token' }],
+    ['locked user', { authorization: 'Bearer locked-token' }],
   ])('rejects %s sessions', async (_name, headers) => {
-    if (Object.keys(headers).length > 0) findFirst.mockResolvedValue(null);
-    await expect(guard.canActivate(context(headers))).rejects.toBeInstanceOf(UnauthorizedException);
+    authenticate.mockResolvedValue(null);
+    await expect(guard.canActivate(context(headers))).rejects.toMatchObject({
+      response: { code: 'AUTH_REQUIRED' },
+      status: HttpStatus.UNAUTHORIZED,
+    });
   });
 
   it.each([Role.OWNER, Role.CASHIER])('accepts a valid %s session', async (role) => {
-    findFirst.mockResolvedValue({ user: { id: '00000000-0000-0000-0000-000000000001', role } });
+    authenticate.mockResolvedValue({
+      id: '00000000-0000-0000-0000-000000000001',
+      sessionId: '00000000-0000-0000-0000-000000000002',
+      role,
+    });
     await expect(guard.canActivate(context({ authorization: 'Bearer valid-token' }))).resolves.toBe(
       true,
     );
   });
 
   it('accepts the configured session cookie', async () => {
-    findFirst.mockResolvedValue({
-      user: { id: '00000000-0000-0000-0000-000000000001', role: Role.OWNER },
+    authenticate.mockResolvedValue({
+      id: '00000000-0000-0000-0000-000000000001',
+      sessionId: '00000000-0000-0000-0000-000000000002',
+      role: Role.OWNER,
     });
     await expect(
       guard.canActivate(context({ cookie: 'karaoke_session=cookie-token' })),

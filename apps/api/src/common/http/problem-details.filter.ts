@@ -16,6 +16,9 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const response = host.switchToHttp().getResponse<FastifyReply>();
     const request = host.switchToHttp().getRequest<FastifyRequest & { id?: string }>();
     const status = exception instanceof HttpException ? exception.getStatus() : 500;
+    if (status >= 500 && exception instanceof Error) {
+      request.log?.error({ err: exception }, 'Unhandled request error');
+    }
     const exceptionResponse =
       exception instanceof HttpException ? exception.getResponse() : undefined;
     const detail =
@@ -29,9 +32,13 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const code =
       typeof exceptionResponse === 'object' && exceptionResponse && 'code' in exceptionResponse
         ? String(exceptionResponse.code)
-        : status >= 500
-          ? 'INTERNAL_ERROR'
-          : 'REQUEST_FAILED';
+        : status === 401
+          ? 'AUTH_REQUIRED'
+          : status === 403
+            ? 'FORBIDDEN'
+            : status >= 500
+              ? 'INTERNAL_ERROR'
+              : 'REQUEST_FAILED';
     const problem: ProblemBody = {
       type: 'about:blank',
       title: status >= 500 ? 'Internal Server Error' : 'Request failed',
