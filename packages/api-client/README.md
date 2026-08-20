@@ -1,3 +1,3 @@
 # @karaoke/api-client
 
-Minimal API transport boundary. The canonical internal contract is `docs/openapi-v1.yaml`; generated OpenAPI client code is intentionally deferred until a stable business slice is selected. This package is not a second hand-written copy of the entire API contract.
+Typed internal API transport generated from `docs/openapi-v1.yaml`. Run `pnpm api:generate` after an approved contract change. `openapi-fetch` consumes the generated path/operation types while the package adds only cookie-session defaults and validated `Idempotency-Key`/`If-Match` helpers.

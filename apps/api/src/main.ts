@@ -4,12 +4,14 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { SwaggerModule } from '@nestjs/swagger';
+import type { OpenAPIObject } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
 
 import { AppModule } from './app.module';
 import { ProblemDetailsFilter } from './common/http/problem-details.filter';
 import { ExactValuesInterceptor } from './common/serialization/exact-values.interceptor';
+import frozenOpenApi from './openapi/openapi-v1.json';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -39,15 +41,7 @@ async function bootstrap() {
     ],
   });
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Karaoke Webapp API')
-    .setDescription('Internal REST API for Karaoke Webapp')
-    .setVersion('1.0.0')
-    .addCookieAuth('karaoke_session')
-    .addServer('/api/v1', 'Same-origin API through Caddy')
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document);
+  SwaggerModule.setup('docs', app, frozenOpenApi as unknown as OpenAPIObject);
 
   await app.listen({
     host: '0.0.0.0',

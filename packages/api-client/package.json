@@ -13,10 +13,12 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "pnpm run build && node --test dist/index.test.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@karaoke/contracts": "workspace:*"
+    "@karaoke/contracts": "workspace:*",
+    "openapi-fetch": "0.17.0"
   },
   "devDependencies": {
     "@karaoke/config": "workspace:*",

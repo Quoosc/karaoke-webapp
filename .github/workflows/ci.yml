@@ -61,6 +61,12 @@ jobs:
         env:
           DATABASE_URL: postgresql://karaoke:karaoke_ci_password@localhost:5432/karaoke
 
+      - name: Verify generated API client is current
+        run: pnpm api:generate:check
+
+      - name: Verify OpenAPI implementation coverage and authority
+        run: pnpm api:conformance
+
       - name: Deploy Prisma migration to clean PostgreSQL
         run: pnpm --filter @karaoke/api exec prisma migrate deploy
         env:
