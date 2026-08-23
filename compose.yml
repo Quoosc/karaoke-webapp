@@ -29,7 +29,7 @@ services:
       API_PORT: 3001
       LOG_LEVEL: info
       DATABASE_URL: postgresql://${POSTGRES_USER:-karaoke}:${POSTGRES_PASSWORD:-karaoke_dev_password}@postgres:5432/${POSTGRES_DB:-karaoke}
-      COUNTER_WEB_ORIGIN: http://localhost:5173
+      COUNTER_WEB_ORIGIN: http://counter.localhost:8080
       PUBLIC_WEB_ORIGIN: http://localhost:3000
       VENUE_TIMEZONE: Asia/Ho_Chi_Minh
       SESSION_COOKIE_NAME: karaoke_session
@@ -62,7 +62,7 @@ services:
       context: .
       dockerfile: docker/counter-web/Dockerfile
       args:
-        VITE_API_URL: http://localhost:3001/api/v1
+        VITE_API_URL: /api/v1
     ports:
       - '5173:80'
     restart: unless-stopped

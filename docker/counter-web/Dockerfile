@@ -12,7 +12,7 @@ COPY packages packages
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 
 COPY apps/counter-web apps/counter-web
-ARG VITE_API_URL=http://localhost:3001/api/v1
+ARG VITE_API_URL=/api/v1
 ENV VITE_API_URL=$VITE_API_URL
 RUN pnpm --filter @karaoke/counter-web build
 
