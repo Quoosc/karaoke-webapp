@@ -40,4 +40,4 @@ corepack pnpm --filter @karaoke/counter-web build
 docker compose --profile full up --build
 ```
 
-The functional and visual mapping is recorded in [Phase 4 Counter Web](../../docs/phase4-counter-web.md). Figma/Galileo exports remain visual references only and are not runtime dependencies or contract authorities.
+The functional and visual mapping is recorded in the [Counter Web roadmap](../../docs/counter-web-roadmap.md). Figma/Galileo exports remain visual references only and are not runtime dependencies or contract authorities.

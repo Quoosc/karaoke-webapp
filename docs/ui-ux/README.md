@@ -4,6 +4,8 @@
 **Cashier functional design:** `DESIGNED`
 **Owner functional design:** `DESIGNED`
 
+Production Counter Web implementation is now `IMPLEMENTED`; browser visual/manual UAT is `BLOCKED` until a browser backend is available. The production route/API mapping and acceptance boundary are tracked in [the Counter Web roadmap](../counter-web-roadmap.md).
+
 This folder is the functional UX/UI handoff for the internal Counter Web. It does not implement React screens, create API endpoints, or change a canonical contract. Visual exports are Phase 4 references and must not be read as Phase 3 backend authority.
 
 [Back to the documentation hub](../README.md)
@@ -24,7 +26,7 @@ This folder is the functional UX/UI handoff for the internal Counter Web. It doe
 4. `docs/api-contract.md` for the human-readable operation and implementation mapping.
 5. `docs/production-readiness-baseline-v1.md` for reliability, security, observability, and acceptance constraints.
 6. `docs/karaoke-internal-v3.3.1-corrected.dbml` for visualization only.
-7. Current implementation for evidence of what Phase 2 foundation actually exists.
+7. Current implementation for evidence of what the active Counter Web roadmap actually implements.
 
 If a mockup conflicts with a higher source, the source wins. Record a missing decision as `CONTRACT_GAP`; do not silently invent it.
 
@@ -61,7 +63,7 @@ Any design-reference/export folder remains outside the canonical documentation c
 - Render VND money, identity numbers, and exact decimal values as strings without coercing to JavaScript `number`.
 - Make critical actions, conflicts, permission denial, stale-version responses, and idempotency progress visible.
 - Do not promise offline writes. Reconnecting SSE is a recovery state, not permission to mutate while disconnected.
-- Client-side SSE deduplication is deferred until a client implementation and test exist.
+- Client-side SSE deduplication is implemented in the Counter Web client and covered by its existing unit test; browser live/reconnect visual acceptance remains pending.
 
 ## Visual decisions outside the contract freeze
 
@@ -69,4 +71,4 @@ Brand/logo treatment, color direction, typography, density, icon style, themes, 
 
 ## Current design scope
 
-Cashier functional design covers authentication, Open Shift, Room Map, sessions/items, estimate, checkout, transfer, merge, payment, paid invoice/print, cleaning, close/reconciliation, read-only inventory, and account/logout. Owner functional design covers supervision, users, room/catalog/pricing configuration, inventory administration, reports, settings, and audit. Production React remains not `IMPLEMENTED`; OWNER controls never expose CASHIER operational commands.
+Cashier functional design covers authentication, Open Shift, Room Map, sessions/items, estimate, checkout, transfer, merge, payment, paid invoice/print, cleaning, close/reconciliation, read-only inventory, and account/logout. Owner functional design covers supervision, users, room/catalog/pricing configuration, inventory administration, reports, settings, and audit. Production React implements these route groups in `apps/counter-web`; OWNER controls never expose CASHIER operational commands. Browser visual, responsive and accessibility acceptance remains a Phase 5 gate.

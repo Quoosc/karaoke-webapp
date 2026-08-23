@@ -32,17 +32,17 @@ Status describes design evidence only. `DESIGNED` does not mean a production Rea
 
 ## Design coverage by domain
 
-| Domain                                                   | Status       | Evidence                                 |
-| -------------------------------------------------------- | ------------ | ---------------------------------------- |
-| Authentication/account/normal password change            | DESIGNED     | `AUTH-01` to `AUTH-03`                   |
-| Forced password change                                   | DEFERRED     | No frozen OpenAPI field or behavior      |
-| Cashier shift/room/session/payment workflow              | DESIGNED     | `SHIFT-*`, `ROOM-*`, `SESSION-*`         |
-| Paid invoice read and Cashier print                      | DESIGNED     | `INVOICE-01`, `INVOICE-02`               |
-| Inventory balance and Owner administration               | DESIGNED     | `INVENTORY-01`, `OWNER-03`               |
-| Owner supervision/administration                         | DESIGNED     | `OWNER-00` to `OWNER-05`                 |
-| Loading/empty/reconnect/stale/conflict/permission states | DESIGNED     | `screen-state-matrix.md`                 |
-| Production React screens                                 | OUT_OF_SCOPE | Phase 4 implementation evidence required |
-| Public booking/public Web                                | DEFERRED     | Outside internal v1                      |
+| Domain                                                   | Status      | Evidence                                     |
+| -------------------------------------------------------- | ----------- | -------------------------------------------- |
+| Authentication/account/normal password change            | DESIGNED    | `AUTH-01` to `AUTH-03`                       |
+| Forced password change                                   | DEFERRED    | No frozen OpenAPI field or behavior          |
+| Cashier shift/room/session/payment workflow              | DESIGNED    | `SHIFT-*`, `ROOM-*`, `SESSION-*`             |
+| Paid invoice read and Cashier print                      | DESIGNED    | `INVOICE-01`, `INVOICE-02`                   |
+| Inventory balance and Owner administration               | DESIGNED    | `INVENTORY-01`, `OWNER-03`                   |
+| Owner supervision/administration                         | DESIGNED    | `OWNER-00` to `OWNER-05`                     |
+| Loading/empty/reconnect/stale/conflict/permission states | DESIGNED    | `screen-state-matrix.md`                     |
+| Production React screens                                 | IMPLEMENTED | Counter Web code exists; browser UAT pending |
+| Public booking/public Web                                | DEFERRED    | Outside internal v1                          |
 
 Do not add screens for booking notifications, VAT, tips, mixed payment, manual discount, kitchen/bar notification,
 VOID, refund, reversal, or session cancellation. OpenAPI presence means `CONTRACTED`, not implemented backend code.

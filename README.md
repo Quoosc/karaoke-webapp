@@ -1,16 +1,18 @@
 # Karaoke Webapp V3.3
 
-Monorepo foundation for an internal karaoke venue operations system. Phase 0, Phase 1, and Phase 2 are complete at the platform, contract, database, and backend-foundation level. Counter Web business UI has not been implemented.
+Monorepo for an internal karaoke venue operations system. Backend + Counter Web V1 is the active delivery target; Public Web V2 remains deferred.
 
 ## Project status
 
 - **Phase 0 - IMPLEMENTED/TESTED:** Node 24.19.0, pnpm 11, Docker Compose, Caddy, CI, and app/package scaffolds.
 - **Phase 1 - CONTRACTED:** v3.3.1 business rules, relational design, OpenAPI, production baseline, and canonical DBML visualization.
 - **Phase 2 - IMPLEMENTED/TESTED:** PostgreSQL/Prisma migration, bootstrap seed, database invariants, NestJS/Fastify foundation, exact serialization, reliability primitives, and authenticated/replayable SSE foundation.
-- **Phase 2.5 - CONTRACTED/DESIGNED:** Internal API/role contract is frozen and Cashier/Owner functional UX is designed; production frontend is not implemented.
-- **Phase 3 - DOCUMENTED:** This is the next delivery phase: authenticated business backend slices against the frozen OpenAPI contract.
+- **Phase 2.5 - CONTRACTED/DESIGNED:** Internal API/role contract is frozen and Cashier/Owner functional UX is designed.
+- **Phase 3/3.1 - IMPLEMENTED/TESTED:** The frozen 61-operation internal backend, generated client, authentication, transactions, reports, settings, audit and SSE acceptance are complete for the reviewed boundary.
+- **Phase 4 - IMPLEMENTED:** Counter Web production routes, cookie/CSRF auth, role guards, Cashier/Owner workflows, exact values, API integration and Caddy/SSE runtime are implemented. Browser visual UAT remains pending.
+- **Phase 5 - BLOCKED:** Browser visual, responsive, accessibility, Console and Network acceptance requires a browser backend.
 
-Full authentication use cases, cashier management, shift/room/session/catalog/inventory/checkout/payment/report controllers, Counter Web production UI, public booking, and production deployment remain future scope. An OpenAPI operation is `CONTRACTED`; it is not evidence that a controller exists.
+Public booking, public API, promotion, deployment, and other deferred features remain future scope. An OpenAPI operation is `CONTRACTED`; its implementation status is tracked in the [Counter Web roadmap](docs/counter-web-roadmap.md).
 
 ## Requirements
 
@@ -45,7 +47,7 @@ pnpm dev
 | PostgreSQL  | `localhost:5432`                      |
 | Caddy       | `http://localhost:8080`               |
 
-The default Compose command starts PostgreSQL only. Use `docker compose --profile full up --build -d` for the complete stack. Through Caddy, `localhost` serves Public Web, `counter.localhost` serves Counter Web, and `/api/*` is proxied to the API.
+The default Compose command starts PostgreSQL only. Use `docker compose --profile full up --build -d` for the complete stack. Through Caddy, `localhost` serves Public Web, `counter.localhost` serves Counter Web, and `counter.localhost:8080/api/*` is proxied to the API. Counter Web uses same-origin `/api/v1`; direct API/Swagger ports remain available for diagnostics.
 
 ## Main commands
 
@@ -74,7 +76,7 @@ Use `prisma migrate deploy` for CI/production-like databases. Use `db:migrate:de
 ```text
 apps/
   api/          NestJS + Fastify + Prisma
-  counter-web/  Vite + React internal SPA scaffold
+  counter-web/  Vite + React internal SPA
   public-web/   Next.js public site placeholder
 packages/
   api-client/   Minimal API transport boundary
@@ -85,7 +87,7 @@ docker/         App images and Caddy configuration
 docs/           Documentation hub, canonical contracts, architecture, roadmap, and UX/UI blueprint
 ```
 
-Start with the [documentation hub](docs/README.md). Read [api-contract.md](docs/api-contract.md) before implementing an OpenAPI operation. The direct links remain available: [development.md](docs/development.md) for migration, seed, integration-test, and Compose guidance; [architecture.md](docs/architecture.md) for boundaries and data rules; [roadmap.md](docs/roadmap.md) for phase status; and [ui-ux/README.md](docs/ui-ux/README.md) for the Counter Web design handoff.
+Start with the [documentation hub](docs/README.md). The [roadmap index](docs/roadmap.md) links the active [Backend + Counter Web V1 roadmap](docs/counter-web-roadmap.md) and deferred [Public Web V2 roadmap](docs/public-web-roadmap.md). Read [api-contract.md](docs/api-contract.md) before implementing an OpenAPI operation; use [development.md](docs/development.md) for migration, seed, integration-test and runtime guidance.
 
 ## Setup notes
 

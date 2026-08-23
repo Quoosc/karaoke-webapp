@@ -34,7 +34,7 @@ only public operation, and no missing role/public classification may be inferred
 | Reports                         | `/reports/revenue`, `/reports/inventory`                           | Read              | Forbidden                               | OWNER only                                                              |
 | Feature flags/surcharge rules   | `/settings/*`                                                      | Administer        | Forbidden                               | OWNER only                                                              |
 | Audit log                       | `GET /audit-logs`                                                  | Read              | Forbidden                               | OWNER only                                                              |
-| SSE/replay cursor               | `GET /events/stream`, `PUT /events/seen`                           | Allowed           | Allowed                                 | Authenticated; client dedupe remains `DEFERRED`                         |
+| SSE/replay cursor               | `GET /events/stream`, `PUT /events/seen`                           | Allowed           | Allowed                                 | Authenticated; client dedupe is implemented, browser UAT pending        |
 
 ## UI enforcement rules
 

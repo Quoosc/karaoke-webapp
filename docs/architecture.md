@@ -2,46 +2,43 @@
 
 ## Current status and scope
 
-This repository is a modular monolith backed by PostgreSQL. Phase 0 and the reviewed Phase 2 foundation are `IMPLEMENTED`/`TESTED`; Phase 1 is `CONTRACTED`. Phase 2.5 freezes the internal API/role contract and records Cashier/Owner functional design; full business use cases remain Phase 3 work. Counter Web is still a Vite/React technical scaffold. The UX/UI documents are `DESIGNED` input, not implemented source UI.
+Karaoke Webapp is a TypeScript-strict pnpm monorepo and modular monolith backed by PostgreSQL. Backend + Counter Web V1 is the active delivery target. The internal API and Counter Web production implementation are `IMPLEMENTED`; API/runtime acceptance is substantially verified. Browser visual UAT is `BLOCKED` until a browser backend is available. Public Web remains a placeholder and is `DEFERRED`.
 
-The deployable surfaces are:
+Deployable surfaces:
 
-- `api`: NestJS/Fastify REST, Swagger, health, database access, security wiring, and foundation modules.
-- `counter-web`: internal React SPA for `OWNER` and `CASHIER`; no SSR requirement.
-- `public-web`: Next.js App Router placeholder for future public content and SEO.
+- `api`: NestJS/Fastify REST, Swagger, health, authentication, authorization, database access and internal business modules.
+- `counter-web`: Vite/React internal SPA for `OWNER` and `CASHIER`, served through Caddy with same-origin `/api/v1` and SSE.
+- `public-web`: Next.js placeholder for a future public product; it is not part of the current implementation.
 
-Shared packages stay small and purposeful. `contracts` contains only genuinely shared types, `api-client` is a minimal transport boundary, `ui` contains neutral primitives, and `config` contains technical configuration.
+Shared packages remain small and purposeful: `contracts` for genuinely shared types, `api-client` for generated OpenAPI transport, `ui` for neutral primitives, and `config` for technical configuration.
 
-## Backend boundaries
+## Backend authority and boundaries
 
-Foundation modules currently present under `apps/api/src/modules/` are `auth`, `users`, `shifts`, `rooms`, `sessions`, `billing`, `invoices`, `catalog`, `inventory`, `reports`, `settings`, `events`, `audit`, `config`, and `infrastructure`. Their presence establishes boundaries and foundation wiring; it does not mean that every business command is implemented.
+The backend is authoritative for money, inventory, shifts, invoices, room/session lifecycle, business dates, transaction ordering, and authorization. Frontends render server state and submit contract-defined commands; they do not recalculate totals, mutate stock, choose roles, or implement lock ordering.
 
-The backend is authoritative for money, inventory, shifts, invoices, room/session state, and authorization. Frontends render server state and submit API commands. They must not reimplement monetary calculations, inventory transitions, lock ordering, or authorization rules.
+Internal modules include auth, users, operations, shifts, rooms, sessions, billing, invoices, catalog, inventory, reports, settings, events and audit. Their current production implementation is tracked in [counter-web-roadmap.md](counter-web-roadmap.md), while the API boundary is owned by [openapi-v1.yaml](openapi-v1.yaml) and [api-contract.md](api-contract.md).
 
-The next vertical slices are full authentication, staff/cashier management, shifts, rooms, sessions, catalog, inventory, checkout/payment, invoices, and reports. OWNER is administrative/supervisory and does not inherit CASHIER shift/room/payment commands; frozen OpenAPI `x-roles` values are authoritative. Public booking remains deferred. New layers are introduced only when a real use case needs them.
+OWNER is administrative/supervisory and does not inherit CASHIER shift, room, payment, or other operational commands. Explicit OpenAPI `x-roles` and backend session state are the only authorization authority.
 
 ## Database and consistency
 
-- VND money uses PostgreSQL `BIGINT` or exact `NUMERIC`; JavaScript `number` is not a safe representation for identity or money values.
-- Raw calculation snapshots use `numeric(20,6)` where the canonical design requires fractions.
-- Business timestamps use `TIMESTAMPTZ`; business dates use PostgreSQL `date` copied from the open shift.
-- JSONB is reserved for audit, metadata, and outbox payloads; structured operational data has columns and relations.
-- PostgreSQL constraints and triggers are the final invariant layer. Migrations are reviewed and deployed with `prisma migrate deploy`; production does not use schema auto-sync.
-- Payment, inventory, room transfer, merge, and shift close are intended to be atomic transactions when their business commands are implemented.
-- A `PAID` invoice and all invoice children are immutable. There is no VOID, refund, reversal, or session-cancellation entity/status.
+- VND money uses PostgreSQL `BIGINT` or exact `NUMERIC`; JavaScript `number` is not used for money, identity, quantity, or event sequence values.
+- Raw calculation snapshots use exact `numeric(20,6)` where the canonical design requires fractions.
+- Business timestamps use `TIMESTAMPTZ`; business dates come from the open shift and do not change at midnight.
+- PostgreSQL constraints/triggers enforce cross-row invariants. Migrations are reviewed and deployed with `prisma migrate deploy`; production never uses schema auto-sync.
+- Payment, inventory, transfer, merge, checkout, cleaning, and shift close are authoritative transactions. PAID invoices and children are immutable.
+- There is no VOID, refund, reversal, or session-cancellation entity/status.
+- Global lock order is **Idempotency -> Open Shift -> Rooms (UUID ASC) -> Billing roots/Sessions (UUID ASC) -> children -> global stock**.
+- `MAIN_STOCK` and `LOOSE_STOCK` are global balances; `ROOM_ALLOCATED` is held by the original session. Transfer and merge preserve the same session and allocated stock.
 
-The global lock order is fixed by the canonical database design: **Idempotency -> Open Shift -> Rooms (UUID ASC) -> Billing roots/Sessions (UUID ASC) -> children -> global stock**. This order is a reliability contract, not a frontend concern.
+## Authentication and live state
 
-Inventory locations remain distinct: `MAIN_STOCK` and `LOOSE_STOCK` are global balances, while `ROOM_ALLOCATED` is held per original session. Transfer and merge preserve the same session/allocated stock and must not subtract stock twice.
-
-## Authentication and security status
-
-Phase 2 provides session lookup for SSE, Argon2id hashing in the bootstrap seed, security headers, CORS allowlisting, CSRF/header configuration, and log redaction. Full login, current-user, logout, password-change, cashier-management, and reset-password use cases are not complete. Do not describe the foundation as a complete authentication module.
+Authentication uses a backend session cookie and CSRF protection; the Counter Web does not store bearer tokens. Security headers and CORS allowlisting are configured at the API, and Caddy proxies `counter.localhost:8080/api/*` to the API. `/api/v1/events/stream` is authenticated, replayable by decimal `Last-Event-ID`, flushed without proxy buffering, and emits stable event UUIDs. The Counter Web reconnects and deduplicates client-visible event IDs, but financial state always comes from authoritative refetches.
 
 ## Frontend boundary
 
-Counter Web is the internal operations surface for a single venue with fewer than ten rooms. Cashier and Owner functional UI is `DESIGNED`, while production React is not `IMPLEMENTED`. Figma/Galileo/exported code is a Phase 4 visual reference only and must not be read as Phase 3 backend authority. Phase 4 production UI is coded cleanly in `apps/counter-web` against the frozen OpenAPI contract. Public booking and public API remain excluded.
+Counter Web has separate OWNER/CASHIER route trees, a Cashier-only opening-shift gate, exact string formatting, Problem Details mapping, loading/empty/error/conflict states, and the production workflows listed in the Counter roadmap. Figma/Galileo exports are visual references only and never define API, database, authorization, or calculations.
 
-## Deployment
+## Deployment boundary
 
-PostgreSQL 18 is the primary data store. Default Compose starts only PostgreSQL; the `full` profile adds API, both web apps, and Caddy. Caddy serves Counter Web on `counter.localhost`, Public Web on `localhost`, and proxies same-origin `/api/*` to the API. A future production configuration must remove the public PostgreSQL port, keep secrets outside the repository, and complete TLS/domain hardening.
+PostgreSQL 18 is the primary data store. Default Compose starts PostgreSQL; the `full` profile adds API, both web apps, and Caddy. Caddy serves Public Web on `localhost`, Counter Web on `counter.localhost`, and proxies same-origin `/api/*` to the API. Future production work must remove public PostgreSQL exposure, externalize secrets, and complete TLS/domain, backup/restore, monitoring and recovery gates. No deployment is performed by the current roadmap task.

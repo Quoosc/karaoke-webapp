@@ -1,36 +1,30 @@
-# Delivery roadmap
+# Delivery roadmap index
 
-This roadmap describes delivery status, not a promise that a foundation module is a finished business use case. Canonical business and technical contracts remain the source of truth.
+`ACTIVE PRIORITY: Backend + Counter Web V1`
+`DEFERRED: Public Web V2`
 
-| Phase | Scope                            | Current status       | Entry criteria                | Exit criteria                                                                         |
-| ----- | -------------------------------- | -------------------- | ----------------------------- | ------------------------------------------------------------------------------------- |
-| 0     | Platform bootstrap               | IMPLEMENTED, TESTED  | -                             | Runtime, CI, Compose, Caddy, and scaffolds healthy                                    |
-| 1     | Business and technical contracts | CONTRACTED           | Phase 0                       | Canonical PDF, Database Design, OpenAPI, Production Baseline, and DBML synchronized   |
-| 2     | Database/backend foundation      | IMPLEMENTED, TESTED  | Phase 1                       | Reviewed migration, invariants, seed, reliability primitives, and SSE acceptance pass |
-| 2.5   | Contract freeze and UX/UI design | CONTRACTED, DESIGNED | Phase 1 and Phase 2           | OpenAPI roles frozen; API guide and Cashier/Owner functional design synchronized      |
-| 3     | Core business backend            | IMPLEMENTED, TESTED  | Frozen contract plus UX flows | 61 internal operations, PostgreSQL flows, conformance, and typed client pass          |
-| 4     | Counter Web implementation       | IMPLEMENTED          | API slices plus approved UI   | Operational UI integrated; browser visual/UAT acceptance remains in Phase 5           |
-| 5     | UAT, hardening, and deployment   | DOCUMENTED           | Internal MVP implemented      | UAT, security, backup/restore, and deployment gates pass                              |
+This file is an index, not a second source of phase detail. The two roadmap files below are the only delivery-tracking authorities. Canonical business, database, HTTP/SSE, and production-readiness documents remain authoritative for behavior.
 
-## Phase 2.5 guidance
+| Roadmap                                            | Scope                                                              | Status                                                      | Next gate                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------------------- |
+| [Backend + Counter Web V1](counter-web-roadmap.md) | Internal platform, contracts, backend, Counter Web and browser UAT | IMPLEMENTED through Phase 4; Phase 5 BLOCKED on browser UAT | Run the Phase 5 browser checklist and stabilize P0/P1/P2 findings |
+| [Public Web V2](public-web-roadmap.md)             | Public content, public API, booking and promotion context          | DEFERRED                                                    | Counter Web V1 acceptance and a separate public contract          |
 
-Phase 2.5 freezes the internal HTTP/role contract and records Cashier/Owner functional design. It does not imply that a controller, service, repository, or production React screen exists. Phase 3 implements backend vertical slices against `openapi-v1.yaml` and `api-contract.md`; Phase 4 implements the production Counter Web.
+## Operating rules
 
-Phase 3 is recorded in [Phase 3 backend](phase3-backend.md). The backend and generated client are implemented and
-tested. Phase 4 production integration, including client-side SSE cursor handling and action deduplication, is recorded in [Phase 4 Counter Web](phase4-counter-web.md). Runtime API, PostgreSQL, Caddy, and SSE checks have been exercised; browser visual acceptance remains a Phase 5/UAT activity where a browser backend is available.
+- Counter Web is the active delivery target. Public Web is not implemented in parallel and is not a blocker for internal operations.
+- The five canonical sources in `docs/` outrank implementation notes, roadmaps, and visual references.
+- A roadmap status never replaces runtime evidence. Use `DOCUMENTED`, `CONTRACTED`, `DESIGNED`, `IMPLEMENTED`, `TESTED`, `DEFERRED`, `OUT_OF_SCOPE`, and `BLOCKED` precisely.
+- Update the relevant roadmap after each task; do not create another phase report or duplicate status document.
+- Do not add public booking, VAT, tips, mixed payment, VOID, refund, reversal, cancellation, or offline mutation to the internal V1 contract.
 
-Public booking and public API remain deferred and are not part of the current Counter Web contract. The Blueprint and reviewed visual design are `DESIGNED` inputs, not business/API authorities or production code.
+## Canonical source order
 
-## Design-to-production workflow
+1. [Business specification v3.3.1](Dac-ta-nghiep-vu-Karaoke-Webapp-v3.3.1.pdf) and its binding clarification.
+2. [Database Design v1](database-design-v1.md).
+3. [OpenAPI v1](openapi-v1.yaml).
+4. [Production readiness baseline v1](production-readiness-baseline-v1.md).
+5. [Corrected internal DBML](karaoke-internal-v3.3.1-corrected.dbml), for relationship visualization only.
+6. [Human-readable API contract](api-contract.md), which cannot expand OpenAPI.
 
-```text
-Canonical business and API documents
--> UX/UI blueprint
--> Galileo AI/Figma high-fidelity design
--> Clickable prototype review
--> Exported UI code as Phase 4 visual reference
--> Clean production implementation in apps/counter-web
--> API integration and acceptance tests
-```
-
-Exported code must not be read as Phase 3 backend input, copied directly into production, become a runtime dependency, define business logic, replace state management, or change the API contract. It is consulted only during Phase 4 visual implementation. Production code is rewritten in `apps/counter-web` using the repository's existing stack and frozen contract boundaries.
+The [documentation hub](README.md) explains how to choose the right source before implementation.

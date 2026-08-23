@@ -294,8 +294,8 @@ OWNER does not gain CASHIER operational commands implicitly.
 
 Both roles may connect to `/events/stream`. SSE `id` is the decimal outbox sequence; payload `eventId` is a stable UUID;
 delivery is at least once. Reconnect sends `Last-Event-ID`. The server sends heartbeat comments every 15-30 seconds and
-`Cache-Control: no-cache, no-transform`; Caddy must stream without buffering. Client-visible dedupe remains `DEFERRED`
-until production client code and tests exist.
+`Cache-Control: no-cache, no-transform`; Caddy must stream without buffering. Counter Web production code performs
+client-visible stable-event dedupe and has existing unit coverage; browser live/reconnect UAT remains a separate gate.
 
 ## 13. Error catalogue
 
@@ -340,35 +340,35 @@ Owner password hash. Password rotation uses an authenticated/reset-password use 
 
 ## 15. Implementation coverage
 
-| Area                                     | Status                       | Evidence                                                                      |
-| ---------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------- |
-| Prisma schema and initial migration      | IMPLEMENTED                  | `apps/api/prisma/schema.prisma`; `20260813120000_init_internal/migration.sql` |
-| Database invariant tests                 | IMPLEMENTED, TESTED          | `migration-invariants.int.spec.ts`; Phase 2 and Phase 3 acceptance            |
-| Exact BigInt/Decimal serializer          | IMPLEMENTED                  | `common/serialization/*`                                                      |
-| Lock/retry/idempotency/outbox primitives | IMPLEMENTED                  | `common/database/*`                                                           |
-| SSE stream and session guard             | IMPLEMENTED                  | `modules/events/*`; `modules/auth/sse-auth.guard.ts`                          |
-| Full authentication and CSRF use cases   | IMPLEMENTED, TESTED          | `modules/auth/*`; HTTP/PostgreSQL auth and authorization tests                |
-| Business REST operations                 | IMPLEMENTED, TESTED          | 61/61 operations pass `pnpm api:conformance`; PostgreSQL HTTP flow tests      |
-| Cashier and Owner UX/UI                  | DESIGNED                     | `docs/ui-ux/*`; production React screens are not implemented                  |
-| Counter/public production frontend       | OUT_OF_SCOPE for this freeze | Current applications remain scaffold/placeholder                              |
-| Public booking/API                       | DEFERRED                     | No internal v1 schema, migration, or endpoint                                 |
+| Area                                     | Status              | Evidence                                                                        |
+| ---------------------------------------- | ------------------- | ------------------------------------------------------------------------------- |
+| Prisma schema and initial migration      | IMPLEMENTED         | `apps/api/prisma/schema.prisma`; `20260813120000_init_internal/migration.sql`   |
+| Database invariant tests                 | IMPLEMENTED, TESTED | `migration-invariants.int.spec.ts`; Phase 2 and Phase 3 acceptance              |
+| Exact BigInt/Decimal serializer          | IMPLEMENTED         | `common/serialization/*`                                                        |
+| Lock/retry/idempotency/outbox primitives | IMPLEMENTED         | `common/database/*`                                                             |
+| SSE stream and session guard             | IMPLEMENTED         | `modules/events/*`; `modules/auth/sse-auth.guard.ts`                            |
+| Full authentication and CSRF use cases   | IMPLEMENTED, TESTED | `modules/auth/*`; HTTP/PostgreSQL auth and authorization tests                  |
+| Business REST operations                 | IMPLEMENTED, TESTED | 61/61 operations pass `pnpm api:conformance`; PostgreSQL HTTP flow tests        |
+| Cashier and Owner UX/UI                  | IMPLEMENTED         | `apps/counter-web/src/*`; browser visual UAT remains pending                    |
+| Counter production frontend              | IMPLEMENTED         | `apps/counter-web`; runtime/API/Caddy evidence in `docs/counter-web-roadmap.md` |
+| Public booking/API                       | DEFERRED            | No internal v1 schema, migration, or endpoint                                   |
 
 The Phase 3 implementation corrected both freeze-time mismatches: idempotency reuse now emits
 `IDEMPOTENCY_KEY_REUSED`, and HTTP/SSE session failures emit HTTP 401 with `AUTH_REQUIRED` for missing, invalid,
-expired, revoked, inactive-user, and locked-user sessions. PostgreSQL HTTP tests cover those cases. Client-side SSE
-action deduplication remains `DEFERRED` to Phase 4 and is not claimed by the backend.
+expired, revoked, inactive-user, and locked-user sessions. PostgreSQL HTTP tests cover those cases. Counter Web now
+contains the client-side SSE dedupe implementation; browser visual/reconnect acceptance remains pending.
 
 ## 16. Deferred and out-of-scope
 
-| Item                                      | Status       | Re-entry condition                                   |
-| ----------------------------------------- | ------------ | ---------------------------------------------------- |
-| Forced password change flag/flow          | DEFERRED     | Canonical business + OpenAPI field/behavior decision |
-| Client-side SSE dedupe                    | DEFERRED     | Production client and automated tests                |
-| Public booking/API/lookup/OTP/CAPTCHA     | DEFERRED     | Separate public contract after internal system       |
-| VOID/refund/reversal/session cancellation | OUT_OF_SCOPE | Not permitted by v3.3.1 internal contract            |
-| VAT/tip/mixed payment/manual discount     | OUT_OF_SCOPE | Explicit future business contract                    |
-| Avatar/email/phone                        | OUT_OF_SCOPE | Canonical schema and API change                      |
-| Hard delete of business history           | OUT_OF_SCOPE | Conflicts with lifecycle/immutability rules          |
+| Item                                      | Status              | Re-entry condition                                                              |
+| ----------------------------------------- | ------------------- | ------------------------------------------------------------------------------- |
+| Forced password change flag/flow          | DEFERRED            | Canonical business + OpenAPI field/behavior decision                            |
+| Client-side SSE dedupe                    | IMPLEMENTED, TESTED | Counter Web event helper and existing client unit coverage; browser UAT pending |
+| Public booking/API/lookup/OTP/CAPTCHA     | DEFERRED            | Separate public contract after internal system                                  |
+| VOID/refund/reversal/session cancellation | OUT_OF_SCOPE        | Not permitted by v3.3.1 internal contract                                       |
+| VAT/tip/mixed payment/manual discount     | OUT_OF_SCOPE        | Explicit future business contract                                               |
+| Avatar/email/phone                        | OUT_OF_SCOPE        | Canonical schema and API change                                                 |
+| Hard delete of business history           | OUT_OF_SCOPE        | Conflicts with lifecycle/immutability rules                                     |
 
 ## 17. AI anti-hallucination rules
 
