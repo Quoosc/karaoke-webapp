@@ -88,3 +88,22 @@ Phase 3 backend work must not read Galileo/Figma/design exports. Phase 4 may use
 - Money, time, stock, invoice, and shift states are legible at counter distance.
 - Keyboard focus, contrast, non-color status cues, and touch targets are addressed.
 - Open questions and unapproved visual decisions are documented with the prototype.
+
+## Production implementation mapping
+
+Phase 4 rewrites the approved functional design in `apps/counter-web`; it does not copy exported prototype code.
+
+| Design flow             | Production route                                                         | Primary component                                    | Contract integration                                                    | Status      |
+| ----------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------- | ----------- |
+| Login and account       | `/login`, `/account`                                                     | `LoginPage`, `AccountPage`                           | `/auth/login`, `/auth/me`, `/auth/change-password`, `/auth/logout`      | IMPLEMENTED |
+| Opening-shift gate      | `/open-shift`, `/shift`                                                  | `OpenShiftPage`, `CurrentShiftPage`                  | `/shifts`, `/shifts/current`, opening-cash, preview-close, close        | IMPLEMENTED |
+| Room map and lifecycle  | `/rooms`                                                                 | `RoomMapPage`                                        | `/rooms/map`, `/sessions/open`, cleaning completion                     | IMPLEMENTED |
+| Session POS             | `/sessions/:sessionId`                                                   | `SessionPage`                                        | session detail, items, estimate, transfer, merge, checkout              | IMPLEMENTED |
+| Checkout and payment    | `/sessions/:sessionId/checkout`                                          | `CheckoutPage`                                       | repeated checkout, time adjustment, CASH/BANK_TRANSFER payment          | IMPLEMENTED |
+| Invoice and stock reads | `/invoices/*`, `/inventory`                                              | `InvoicesPage`, `InvoiceDetailPage`, `InventoryPage` | invoice list/detail/reprint and inventory balances                      | IMPLEMENTED |
+| Owner monitoring        | `/owner`, `/owner/operations`, `/owner/shifts`, `/owner/invoices/*`      | Owner dashboard plus read-only shared screens        | bootstrap, reports, room/session, shift and invoice reads               | IMPLEMENTED |
+| Owner administration    | `/owner/staff`, `/owner/rooms`, `/owner/catalog`, `/owner/inventory`     | Owner management pages                               | users, rooms/defaults, catalogue, purchase, adjustment, movement ledger | IMPLEMENTED |
+| Owner controls          | `/owner/surcharges`, `/owner/features`, `/owner/reports`, `/owner/audit` | Owner control pages                                  | surcharge rules, feature flags, reports and audit log                   | IMPLEMENTED |
+| Live state              | all authenticated shell routes                                           | `useLiveEvents`                                      | authenticated SSE, decimal cursor, reconnect, stable-event dedupe       | IMPLEMENTED |
+
+Loading, empty, error, stale-version/conflict, irreversible confirmation, and SSE reconnect states are production UI states. Browser visual/manual acceptance is `NOT_AVAILABLE` in the Phase 4 implementation environment and is carried to Phase 5 UAT; this does not change the API/runtime evidence recorded in the Phase 4 acceptance document.
