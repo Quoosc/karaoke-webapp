@@ -1,4 +1,5 @@
 import { useForm } from 'react-hook-form';
+import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 
@@ -15,6 +16,11 @@ export function OpenShiftPage() {
   const auth = useAuth();
   const navigate = useNavigate();
   const form = useForm<Input>({ defaultValues: { openingCashVnd: '0' } });
+  const bootstrap = useQuery({
+    queryKey: ['operations', 'bootstrap', 'open-shift'],
+    queryFn: async () => requireData(await api.GET('/operations/bootstrap')),
+    staleTime: 15_000,
+  });
 
   if (auth.session?.user.role === 'OWNER') return <Navigate to="/owner" replace />;
   if (auth.session?.currentShift) return <Navigate to="/rooms" replace />;
@@ -56,10 +62,19 @@ export function OpenShiftPage() {
           <div>
             <dt>Thời gian máy chủ</dt>
             <dd>
-              {new Intl.DateTimeFormat('vi-VN', { dateStyle: 'full', timeStyle: 'short' }).format(
-                new Date(),
-              )}
+              {bootstrap.isPending
+                ? 'Đang đồng bộ…'
+                : bootstrap.data
+                  ? new Intl.DateTimeFormat('vi-VN', {
+                      dateStyle: 'full',
+                      timeStyle: 'short',
+                    }).format(new Date(bootstrap.data.serverTime))
+                  : 'Chưa thể đồng bộ giờ máy chủ'}
             </dd>
+          </div>
+          <div>
+            <dt>Ngày kinh doanh</dt>
+            <dd>Hệ thống xác lập khi mở ca</dd>
           </div>
         </dl>
         <form onSubmit={submit}>

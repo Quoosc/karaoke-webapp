@@ -234,13 +234,18 @@ export function CurrentShiftPage() {
 export function InvoicesPage({ owner = false }: { owner?: boolean }) {
   const navigate = useNavigate();
   const [method, setMethod] = useState<'ALL' | 'CASH' | 'BANK_TRANSFER'>('ALL');
+  const [search, setSearch] = useState('');
   const query = useQuery({
-    queryKey: ['invoices', method],
+    queryKey: ['invoices', method, search],
     queryFn: async () =>
       requireData(
         await api.GET('/invoices', {
           params: {
-            query: { ...(method === 'ALL' ? {} : { paymentMethod: method }), limit: 100 },
+            query: {
+              ...(method === 'ALL' ? {} : { paymentMethod: method }),
+              ...(search.trim() ? { query: search.trim() } : {}),
+              limit: 100,
+            },
           },
         }),
       ),
@@ -264,6 +269,15 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
             {value === 'ALL' ? 'Tất cả' : value === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}
           </button>
         ))}
+      </div>
+      <div className="toolbar-row">
+        <input
+          className="input search-input"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Tìm mã hoặc số hóa đơn…"
+          aria-label="Tìm mã hoặc số hóa đơn"
+        />
       </div>
       <Card className="table-card">
         {(query.data.data ?? []).length ? (
@@ -406,12 +420,36 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
 }
 
 export function InventoryPage() {
+  const [search, setSearch] = useState('');
+  const [categoryId, setCategoryId] = useState('ALL');
   const query = useQuery({
     queryKey: ['inventory', 'balances'],
     queryFn: async () => requireData(await api.GET('/inventory/balances')),
   });
+  const products = useQuery({
+    queryKey: ['products', 'inventory-read'],
+    queryFn: async () =>
+      requireData(await api.GET('/products', { params: { query: { active: true, limit: 100 } } })),
+  });
+  const categories = useQuery({
+    queryKey: ['categories', 'inventory-read'],
+    queryFn: async () => requireData(await api.GET('/categories')),
+  });
   if (query.isPending) return <LoadingState label="Đang đồng bộ tồn kho…" />;
   if (query.error) return <ErrorState message={problemMessage(query.error)} />;
+  if (products.error || categories.error)
+    return <ErrorState message={problemMessage(products.error || categories.error)} />;
+  const productById = new Map((products.data?.data ?? []).map((product) => [product.id, product]));
+  const categoryById = new Map(
+    (categories.data?.data ?? []).map((category) => [category.id, category.name]),
+  );
+  const rows = (query.data.data ?? []).filter((row) => {
+    const product = productById.get(row.productId);
+    const matchesSearch = `${row.productName} ${product?.sku ?? ''}`
+      .toLocaleLowerCase('vi')
+      .includes(search.toLocaleLowerCase('vi').trim());
+    return matchesSearch && (categoryId === 'ALL' || product?.categoryId === categoryId);
+  });
   return (
     <>
       <PageHeader
@@ -419,35 +457,87 @@ export function InventoryPage() {
         title="Số dư hàng hóa"
         description="MAIN/LOOSE là tồn toàn cục; ROOM_ALLOCATED được tổng hợp từ phiên phòng."
       />
+      <div className="toolbar-row">
+        <input
+          className="input search-input"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Tìm sản phẩm hoặc SKU…"
+          aria-label="Tìm sản phẩm hoặc SKU"
+        />
+        <select
+          className="input compact-select"
+          value={categoryId}
+          onChange={(event) => setCategoryId(event.target.value)}
+        >
+          <option value="ALL">Tất cả danh mục</option>
+          {(categories.data?.data ?? []).map((category) => (
+            <option key={category.id} value={category.id}>
+              {category.name}
+            </option>
+          ))}
+        </select>
+      </div>
       <Card className="table-card">
         <div className="data-table-wrap">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Sản phẩm</th>
+                <th>SKU / danh mục</th>
                 <th>Kho chính</th>
+                <th>Có thể dùng</th>
                 <th>Đang ở phòng</th>
                 <th>Kho lẻ</th>
+                <th>Trạng thái</th>
                 <th>Quy cách</th>
               </tr>
             </thead>
             <tbody>
-              {(query.data.data ?? []).map((row) => (
-                <tr key={row.productId}>
-                  <td>
-                    <strong>{row.productName}</strong>
-                    <small>{row.baseUnitName}</small>
-                  </td>
-                  <td>{row.mainStockBaseUnits}</td>
-                  <td>{row.roomAllocatedBaseUnits}</td>
-                  <td>{row.looseStockBaseUnits}</td>
-                  <td>
-                    {row.sealedPackageSize
-                      ? `${row.sealedPackagesAvailable} × ${row.sealedPackageSize}`
-                      : '—'}
-                  </td>
-                </tr>
-              ))}
+              {rows.map((row) => {
+                const product = productById.get(row.productId);
+                const totalAvailable =
+                  BigInt(row.mainStockBaseUnits) + BigInt(row.looseStockBaseUnits);
+                const tracked = product?.stockPolicy !== 'NOT_TRACKED';
+                return (
+                  <tr key={row.productId}>
+                    <td>
+                      <strong>{row.productName}</strong>
+                      <small>{row.baseUnitName}</small>
+                    </td>
+                    <td>
+                      <strong>{product?.sku || '—'}</strong>
+                      <small>{product ? categoryById.get(product.categoryId) || '—' : '—'}</small>
+                    </td>
+                    <td>{row.mainStockBaseUnits}</td>
+                    <td>{tracked ? totalAvailable.toString() : '—'}</td>
+                    <td>{row.roomAllocatedBaseUnits}</td>
+                    <td>{row.looseStockBaseUnits}</td>
+                    <td>
+                      <StatusChip
+                        state={
+                          tracked && totalAvailable === 0n
+                            ? 'danger'
+                            : tracked
+                              ? 'success'
+                              : 'neutral'
+                        }
+                      >
+                        {!tracked
+                          ? 'Không theo dõi'
+                          : totalAvailable === 0n
+                            ? 'Hết hàng'
+                            : 'Có hàng'}
+                      </StatusChip>
+                    </td>
+                    <td>
+                      {row.sealedPackageSize
+                        ? `${row.sealedPackagesAvailable} × ${row.sealedPackageSize}`
+                        : '—'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -459,6 +549,7 @@ export function InventoryPage() {
 export function AccountPage() {
   const auth = useAuth();
   const navigate = useNavigate();
+  const [tab, setTab] = useState<'account' | 'password'>('account');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [notice, setNotice] = useState('');
@@ -493,44 +584,70 @@ export function AccountPage() {
         title={auth.session?.user.displayName || 'Tài khoản'}
         description={`@${auth.session?.user.username}`}
       />
+      <div className="filter-tabs compact" role="tablist" aria-label="Tài khoản">
+        <button className={tab === 'account' ? 'active' : ''} onClick={() => setTab('account')}>
+          Tài khoản
+        </button>
+        <button className={tab === 'password' ? 'active' : ''} onClick={() => setTab('password')}>
+          Đổi mật khẩu
+        </button>
+      </div>
       <div className="account-layout">
-        <Card className="profile-card">
-          <span className="profile-avatar">{auth.session?.user.displayName.slice(0, 1)}</span>
-          <h2>{auth.session?.user.displayName}</h2>
-          <StatusChip state={auth.session?.user.role || ''}>{auth.session?.user.role}</StatusChip>
-          <p>Quyền truy cập được máy chủ xác định. Không có role selector phía client.</p>
-          <Button className="button-danger" onClick={() => void logout()}>
-            Đăng xuất
-          </Button>
-        </Card>
-        <Card className="detail-card">
-          <p className="eyebrow">Đổi mật khẩu</p>
-          <h2>Cập nhật thông tin đăng nhập</h2>
-          <Field label="Mật khẩu hiện tại">
-            <input
-              className="input"
-              type="password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-            />
-          </Field>
-          <Field label="Mật khẩu mới" hint="Tối thiểu 12 ký tự">
-            <input
-              className="input"
-              type="password"
-              value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
-            />
-          </Field>
-          {notice ? <div className="info-banner">{notice}</div> : null}
-          <Button
-            className="button-primary"
-            onClick={() => void change()}
-            disabled={!currentPassword || newPassword.length < 12}
-          >
-            Đổi mật khẩu
-          </Button>
-        </Card>
+        {tab === 'account' ? (
+          <Card className="profile-card">
+            <span className="profile-avatar">{auth.session?.user.displayName.slice(0, 1)}</span>
+            <h2>{auth.session?.user.displayName}</h2>
+            <StatusChip state={auth.session?.user.role || ''}>{auth.session?.user.role}</StatusChip>
+            <p>Quyền truy cập được máy chủ xác định. Không có role selector phía client.</p>
+            <dl className="account-facts">
+              <div>
+                <dt>Ca hiện tại</dt>
+                <dd>
+                  {auth.session?.currentShift
+                    ? `#${auth.session.currentShift.shiftNo}`
+                    : 'Chưa mở ca'}
+                </dd>
+              </div>
+              <div>
+                <dt>Ngày kinh doanh</dt>
+                <dd>{auth.session?.currentShift?.businessDate || 'Xác lập khi mở ca'}</dd>
+              </div>
+            </dl>
+            <Button className="button-danger" onClick={() => void logout()}>
+              Đăng xuất
+            </Button>
+          </Card>
+        ) : null}
+        {tab === 'password' ? (
+          <Card className="detail-card">
+            <p className="eyebrow">Đổi mật khẩu</p>
+            <h2>Cập nhật thông tin đăng nhập</h2>
+            <Field label="Mật khẩu hiện tại">
+              <input
+                className="input"
+                type="password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+              />
+            </Field>
+            <Field label="Mật khẩu mới" hint="Tối thiểu 12 ký tự">
+              <input
+                className="input"
+                type="password"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+            </Field>
+            {notice ? <div className="info-banner">{notice}</div> : null}
+            <Button
+              className="button-primary"
+              onClick={() => void change()}
+              disabled={!currentPassword || newPassword.length < 12}
+            >
+              Đổi mật khẩu
+            </Button>
+          </Card>
+        ) : null}
       </div>
     </>
   );

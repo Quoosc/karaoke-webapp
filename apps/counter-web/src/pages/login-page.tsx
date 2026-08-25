@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
@@ -17,8 +18,18 @@ type LoginInput = z.infer<typeof loginSchema>;
 export function LoginPage() {
   const auth = useAuth();
   const navigate = useNavigate();
+  const [rememberUsername, setRememberUsername] = useState(true);
   const form = useForm<LoginInput>({
-    defaultValues: { username: '', password: '' },
+    defaultValues: {
+      username: (() => {
+        try {
+          return window.localStorage.getItem('karaoke.counter.rememberedUsername') ?? '';
+        } catch {
+          return '';
+        }
+      })(),
+      password: '',
+    },
   });
 
   if (auth.session) {
@@ -36,6 +47,13 @@ export function LoginPage() {
       return;
     }
     try {
+      try {
+        if (rememberUsername)
+          window.localStorage.setItem('karaoke.counter.rememberedUsername', parsed.data.username);
+        else window.localStorage.removeItem('karaoke.counter.rememberedUsername');
+      } catch {
+        // Storage can be unavailable in private or restricted browser contexts.
+      }
       const session = await auth.login(parsed.data);
       navigate(landingPath(session), { replace: true });
     } catch (error) {
@@ -85,6 +103,14 @@ export function LoginPage() {
               {...form.register('password')}
             />
           </Field>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={rememberUsername}
+              onChange={(event) => setRememberUsername(event.target.checked)}
+            />
+            <span>Nhớ tên đăng nhập trên thiết bị này</span>
+          </label>
           {form.formState.errors.root ? (
             <div className="form-alert">{form.formState.errors.root.message}</div>
           ) : null}

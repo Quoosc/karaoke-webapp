@@ -1026,6 +1026,10 @@ export function OwnerCatalogPage() {
 export function OwnerInventoryPage() {
   const queryClient = useQueryClient();
   const [action, setAction] = useState<'purchase' | 'adjust' | null>(null);
+  const [movementTypeFilter, setMovementTypeFilter] = useState('ALL');
+  const [selectedMovement, setSelectedMovement] = useState<
+    components['schemas']['InventoryMovement'] | null
+  >(null);
   const [form, setForm] = useState({
     productId: '',
     productUnitId: '',
@@ -1047,9 +1051,23 @@ export function OwnerInventoryPage() {
       requireData(await api.GET('/products', { params: { query: { active: true, limit: 100 } } })),
   });
   const movements = useQuery({
-    queryKey: ['inventory', 'movements'],
+    queryKey: ['inventory', 'movements', movementTypeFilter],
     queryFn: async () =>
-      requireData(await api.GET('/inventory/movements', { params: { query: { limit: 20 } } })),
+      requireData(
+        await api.GET('/inventory/movements', {
+          params: {
+            query: {
+              limit: 20,
+              ...(movementTypeFilter === 'ALL'
+                ? {}
+                : {
+                    movementType:
+                      movementTypeFilter as components['schemas']['InventoryMovementType'],
+                  }),
+            },
+          },
+        }),
+      ),
   });
   const selected = products.data?.data.find((item) => item.id === form.productId);
   const submit = async () => {
@@ -1114,6 +1132,31 @@ export function OwnerInventoryPage() {
           </Card>
         ))}
       </div>
+      <div className="toolbar-row">
+        <label className="field compact-field">
+          <span className="field-label">Lọc loại movement</span>
+          <select
+            className="input compact-select"
+            value={movementTypeFilter}
+            onChange={(event) => setMovementTypeFilter(event.target.value)}
+          >
+            <option value="ALL">Tất cả</option>
+            {[
+              'PURCHASE_IN',
+              'ALLOCATE_TO_ROOM',
+              'RETURN_TO_MAIN',
+              'RETURN_TO_LOOSE',
+              'SALE',
+              'INTERNAL_USE',
+              'DAMAGE',
+              'LOSS',
+              'STOCKTAKE_ADJUSTMENT',
+            ].map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       <Card className="table-card">
         <div className="data-table-wrap">
           <table className="data-table">
@@ -1125,11 +1168,16 @@ export function OwnerInventoryPage() {
                 <th>Số lượng</th>
                 <th>Điểm đi → đến</th>
                 <th>Thời gian</th>
+                <th>Audit</th>
               </tr>
             </thead>
             <tbody>
               {movements.data?.data.map((movement) => (
-                <tr key={movement.id}>
+                <tr
+                  key={movement.id}
+                  onClick={() => setSelectedMovement(movement)}
+                  className="clickable-row"
+                >
                   <td>#{movement.movementNo}</td>
                   <td>{movement.movementType}</td>
                   <td>{movement.productId.slice(0, 8)}…</td>
@@ -1138,12 +1186,82 @@ export function OwnerInventoryPage() {
                     {movement.fromLocation || '—'} → {movement.toLocation || '—'}
                   </td>
                   <td>{formatDateTime(movement.occurredAt)}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="button-link"
+                      onClick={() => setSelectedMovement(movement)}
+                      aria-label={`Mở audit movement ${movement.movementNo}`}
+                    >
+                      Chi tiết
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </Card>
+      <Modal
+        open={Boolean(selectedMovement)}
+        title={selectedMovement ? `Movement #${selectedMovement.movementNo}` : 'Chi tiết movement'}
+        description="Dữ liệu audit đã được lưu cùng movement; không thể sửa hoặc xóa."
+        onClose={() => setSelectedMovement(null)}
+        footer={
+          <Button className="button-secondary" onClick={() => setSelectedMovement(null)}>
+            Đóng
+          </Button>
+        }
+      >
+        {selectedMovement ? (
+          <dl className="detail-list">
+            <div>
+              <dt>Loại</dt>
+              <dd>{selectedMovement.movementType}</dd>
+            </div>
+            <div>
+              <dt>Product</dt>
+              <dd>{selectedMovement.productId}</dd>
+            </div>
+            <div>
+              <dt>Actor</dt>
+              <dd>{selectedMovement.actorUserId || 'SYSTEM'}</dd>
+            </div>
+            <div>
+              <dt>Request</dt>
+              <dd>{selectedMovement.requestId}</dd>
+            </div>
+            <div>
+              <dt>Invoice</dt>
+              <dd>{selectedMovement.invoiceId || '—'}</dd>
+            </div>
+            <div>
+              <dt>Session nguồn/đích</dt>
+              <dd>
+                {selectedMovement.fromSessionId || '—'} → {selectedMovement.toSessionId || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>Balance nguồn</dt>
+              <dd>
+                {selectedMovement.sourceBalanceBefore || '—'} →{' '}
+                {selectedMovement.sourceBalanceAfter || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>Balance đích</dt>
+              <dd>
+                {selectedMovement.destinationBalanceBefore || '—'} →{' '}
+                {selectedMovement.destinationBalanceAfter || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>Lý do</dt>
+              <dd>{selectedMovement.reason || '—'}</dd>
+            </div>
+          </dl>
+        ) : null}
+      </Modal>
       <Modal
         open={Boolean(action)}
         title={action === 'purchase' ? 'Ghi nhận nhập hàng' : 'Điều chỉnh tồn kho'}

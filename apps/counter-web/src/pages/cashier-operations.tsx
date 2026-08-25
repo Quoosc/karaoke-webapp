@@ -15,6 +15,7 @@ import {
   PageHeader,
   StatusChip,
 } from '../components/ui';
+import { useAuth } from '../auth/use-auth';
 import { api, commandHeaders, problemMessage, requireData } from '../lib/api';
 import { formatDateTime, formatMoney, roomStateLabel } from '../lib/format';
 
@@ -268,6 +269,7 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
 }
 
 export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
+  const auth = useAuth();
   const { sessionId = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -324,6 +326,21 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
 
   const detail = sessionQuery.data;
   const root = detail.root;
+  const currentSegment =
+    detail.segments.find((segment) => !segment.endedAt) ?? detail.segments.at(-1);
+  const serverReference = roomsQuery.data?.serverTime;
+  const elapsedMinutes = serverReference
+    ? Math.max(
+        0,
+        Math.floor(
+          (new Date(serverReference).getTime() - new Date(root.checkInAt).getTime()) / 60_000,
+        ),
+      )
+    : null;
+  const elapsedLabel =
+    elapsedMinutes === null
+      ? 'Đang đồng bộ'
+      : `${Math.floor(elapsedMinutes / 60)} giờ ${String(elapsedMinutes % 60).padStart(2, '0')} phút`;
   const checkoutStarted = Boolean(root.checkoutTimeOriginal);
   const availableRooms =
     roomsQuery.data?.rooms.filter((card) => card.room.state === 'AVAILABLE') || [];
@@ -416,6 +433,30 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
             <div>
               <span>Giờ checkout gốc</span>
               <strong>{formatDateTime(root.checkoutTimeOriginal)}</strong>
+            </div>
+            <div>
+              <span>Loại phòng</span>
+              <strong>{currentSegment?.roomType ?? '—'}</strong>
+            </div>
+            <div>
+              <span>Đã sử dụng</span>
+              <strong>{elapsedLabel}</strong>
+            </div>
+            <div>
+              <span>Ca / ngày kinh doanh</span>
+              <strong>
+                {auth.session?.currentShift
+                  ? `#${auth.session.currentShift.shiftNo} · ${auth.session.currentShift.businessDate}`
+                  : 'Chưa có ca mở'}
+              </strong>
+            </div>
+            <div>
+              <span>Thu ngân mở phiên</span>
+              <strong>Chưa ghi nhận trong session contract</strong>
+            </div>
+            <div>
+              <span>Giờ kết thúc dự kiến</span>
+              <strong>{formatDateTime(root.expectedEndAt) || 'Không đặt'}</strong>
             </div>
             <div>
               <span>Phiên gộp</span>
@@ -515,6 +556,14 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
             <div>
               <span>Phụ thu</span>
               <strong>{formatMoney(detail.quote?.surchargeRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Tạm tính trước làm tròn</span>
+              <strong>{formatMoney(detail.quote?.preRoundTotalRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Điều chỉnh làm tròn</span>
+              <strong>{formatMoney(detail.quote?.roundingAdjustmentRawVnd)}</strong>
             </div>
             <div className="billing-total">
               <span>Tổng máy chủ</span>
