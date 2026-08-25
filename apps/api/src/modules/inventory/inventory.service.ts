@@ -31,7 +31,16 @@ export const movementView = (m: InventoryMovement) => ({
   quantityBaseUnits: m.quantityBaseUnits.toString(),
   fromLocation: m.fromLocation,
   toLocation: m.toLocation,
+  fromSessionId: m.fromSessionId,
+  toSessionId: m.toSessionId,
+  invoiceId: m.invoiceId,
+  requestId: m.requestId,
+  actorUserId: m.actorUserId,
   reason: m.reason,
+  sourceBalanceBefore: m.sourceBalanceBefore?.toString() ?? null,
+  sourceBalanceAfter: m.sourceBalanceAfter?.toString() ?? null,
+  destinationBalanceBefore: m.destinationBalanceBefore?.toString() ?? null,
+  destinationBalanceAfter: m.destinationBalanceAfter?.toString() ?? null,
   occurredAt: m.occurredAt,
 });
 

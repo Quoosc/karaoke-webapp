@@ -1041,6 +1041,12 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/PaymentMethod'
+        - name: query
+          in: query
+          description: Case-insensitive invoice code search or exact invoice number search.
+          schema:
+            type: string
+            maxLength: 80
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -3184,6 +3190,7 @@ components:
         - movementType
         - productId
         - quantityBaseUnits
+        - requestId
         - occurredAt
       properties:
         id:
@@ -3208,10 +3215,48 @@ components:
           oneOf:
             - $ref: '#/components/schemas/InventoryLocation'
             - type: 'null'
+        fromSessionId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        toSessionId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        invoiceId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        requestId:
+          $ref: '#/components/schemas/Uuid'
         reason:
           type:
             - string
             - 'null'
+        sourceBalanceBefore:
+          oneOf:
+            - type: string
+              pattern: '^-?(0|[1-9][0-9]*)$'
+            - type: 'null'
+        sourceBalanceAfter:
+          oneOf:
+            - type: string
+              pattern: '^-?(0|[1-9][0-9]*)$'
+            - type: 'null'
+        destinationBalanceBefore:
+          oneOf:
+            - type: string
+              pattern: '^-?(0|[1-9][0-9]*)$'
+            - type: 'null'
+        destinationBalanceAfter:
+          oneOf:
+            - type: string
+              pattern: '^-?(0|[1-9][0-9]*)$'
+            - type: 'null'
+        actorUserId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
         occurredAt:
           $ref: '#/components/schemas/Timestamp'
     FeatureFlag:

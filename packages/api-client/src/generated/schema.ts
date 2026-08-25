@@ -1372,7 +1372,16 @@ export interface components {
       quantityBaseUnits: string;
       fromLocation?: components['schemas']['InventoryLocation'] | null;
       toLocation?: components['schemas']['InventoryLocation'] | null;
+      fromSessionId?: components['schemas']['Uuid'] | null;
+      toSessionId?: components['schemas']['Uuid'] | null;
+      invoiceId?: components['schemas']['Uuid'] | null;
+      requestId: components['schemas']['Uuid'];
       reason?: string | null;
+      sourceBalanceBefore?: string | null;
+      sourceBalanceAfter?: string | null;
+      destinationBalanceBefore?: string | null;
+      destinationBalanceAfter?: string | null;
+      actorUserId?: components['schemas']['Uuid'] | null;
       occurredAt: components['schemas']['Timestamp'];
     };
     FeatureFlag: {
@@ -2620,6 +2629,8 @@ export interface operations {
         fromBusinessDate?: components['parameters']['FromBusinessDate'];
         toBusinessDate?: components['parameters']['ToBusinessDate'];
         paymentMethod?: components['schemas']['PaymentMethod'];
+        /** @description Case-insensitive invoice code search or exact invoice number search. */
+        query?: string;
         cursor?: components['parameters']['Cursor'];
         limit?: components['parameters']['Limit'];
       };

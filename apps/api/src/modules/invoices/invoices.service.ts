@@ -42,10 +42,31 @@ export class InvoicesService {
     } as const;
   }
   async list(query: ListInvoicesQueryDto) {
+    const search = query.query?.trim();
+    const parsedSearch =
+      search && /^[0-9]+$/.test(search) && search.length <= 19 ? BigInt(search) : undefined;
+    const invoiceNo =
+      parsedSearch !== undefined && parsedSearch <= 9_223_372_036_854_775_807n
+        ? parsedSearch
+        : undefined;
+    const filters: Prisma.InvoiceWhereInput[] = [];
+    if (search) {
+      filters.push({
+        OR: [
+          { invoiceCode: { contains: search, mode: 'insensitive' } },
+          ...(invoiceNo === undefined ? [] : [{ invoiceNo }]),
+        ],
+      });
+    }
     const cursor = requireCursor(
       query.cursor,
       query.cursor ? await this.prisma.invoice.findUnique({ where: { id: query.cursor } }) : null,
     );
+    if (cursor) {
+      filters.push({
+        OR: [{ paidAt: { lt: cursor.paidAt } }, { paidAt: cursor.paidAt, id: { lt: cursor.id } }],
+      });
+    }
     const values = await this.prisma.invoice.findMany({
       where: {
         ...(query.fromBusinessDate || query.toBusinessDate
@@ -54,14 +75,7 @@ export class InvoicesService {
             }
           : {}),
         ...(query.paymentMethod ? { paymentMethod: query.paymentMethod } : {}),
-        ...(cursor
-          ? {
-              OR: [
-                { paidAt: { lt: cursor.paidAt } },
-                { paidAt: cursor.paidAt, id: { lt: cursor.id } },
-              ],
-            }
-          : {}),
+        ...(filters.length ? { AND: filters } : {}),
       },
       include: this.include(),
       orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
