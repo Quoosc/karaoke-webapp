@@ -1,6 +1,7 @@
 # Counter Web information architecture
 
-These route names are UX proposals for the Counter Web SPA. They are not additions to `docs/openapi-v1.yaml` and must not be used as backend paths.
+These are the current production Counter Web routes. They are client routes, not additions to `docs/openapi-v1.yaml` and
+must not be used as backend paths.
 
 ## Proposed navigation
 
@@ -22,7 +23,7 @@ Counter Web
     └── Logout                   (POST /auth/logout)
 ```
 
-Owner Administration is a separate `DESIGNED` navigation stream: users, rooms/catalog/pricing, inventory administration, shift history, reports, settings, and audit. It never exposes CASHIER operational commands.
+Owner Administration is a separate `IMPLEMENTED` navigation stream: users, rooms/catalog/pricing, inventory administration, shift history, reports, settings, and audit. It never exposes CASHIER operational commands. Browser visual acceptance remains pending.
 
 ```text
 Owner Administration
@@ -45,4 +46,8 @@ Owner Administration
 
 ## Current Cashier navigation frame
 
-The current prototype should show a compact authenticated shell with current user/role, mandatory shift status, a primary Operations entry, Invoices, and Account. Brand, colors, density, and exact sidebar/topbar choice remain open decisions for Galileo AI/Figma.
+The production shell shows a compact authenticated navigation with current user/role, mandatory shift status, Room Map,
+Current Shift, Invoices, Inventory and Account. It uses the scanned export's blue/cyan sidebar, Inter typography,
+semantic state palette and compact table/card density. Owner has a separate supervisory shell and never inherits Cashier
+commands. `/invoices` supports server-side code/number query, date range, payment method and cursor/limit; owner inventory
+movement detail uses the existing append-only ledger response.

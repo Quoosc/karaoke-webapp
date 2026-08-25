@@ -32,3 +32,12 @@ Every state has a trigger, a user message, allowed actions, and forbidden action
 ## Accessibility requirements
 
 All states need a visible text label, keyboard focus behavior, screen-reader announcement for command result, and a non-color indicator. Focus must move to the relevant error or confirmation without trapping the operator in an overlay.
+
+## Phase 5 resolution notes
+
+- Zero stock is distinct from low stock. Low-stock alerts remain `DEFERRED` because no threshold is canonical.
+- Checkout-awaiting-payment is derived from the server `checkoutTimeOriginal`; the frontend does not invent a room state.
+- Invoice search is server-side through the approved `query` extension; a single page is never locally filtered.
+- Inventory movement detail renders persisted request, actor, invoice/session and before/after references as exact strings.
+- Session cashier is shown as unavailable rather than using the current viewer; no authoritative opener is stored.
+- Browser visual, responsive and accessibility evidence remains `BLOCKED` until real UAT.

@@ -2,9 +2,10 @@
 
 ## Status
 
-- `UI_UX_BLUEPRINT: DESIGNED`
-- `CASHIER_FUNCTIONAL_DESIGN: DESIGNED`
-- `OWNER_FUNCTIONAL_DESIGN: DESIGNED`
+- `UI_UX_BLUEPRINT: IMPLEMENTED / PARTIAL VISUAL UAT`
+- `CASHIER_FUNCTIONAL_DESIGN: IMPLEMENTED`
+- `OWNER_FUNCTIONAL_DESIGN: IMPLEMENTED`
+- `BROWSER_VISUAL_UAT: NOT_AVAILABLE`
 
 This handoff records functional design only. Any Galileo/Figma/export material is a Phase 4 visual reference; canonical business/API/database documents remain authoritative.
 
@@ -71,13 +72,12 @@ Phase 3 backend work must not read Galileo/Figma/design exports. Phase 4 may use
 - Reuse assets/icons only after origin and license review.
 - Rewrite production code cleanly in `apps/counter-web` using the repository's Vite, React, TypeScript, Tailwind CSS, TanStack Query, React Hook Form, Zod, and shared client/contract boundaries.
 
-## Questions before visual approval
+## Visual reference resolution
 
-- What brand name and logo treatment should be used?
-- Which color direction, typography, icon family, density, and light/dark mode fit the counter environment?
-- Which desktop/tablet viewport sizes are acceptance targets?
-- How prominent should financial confirmation, conflict, and permission-denied surfaces be?
-- Which wording should be Vietnamese, English, or configurable?
+The scanned export fixes the visual direction for implementation: Inter/JetBrains Mono, `#0052FF` primary blue,
+white/neutral canvas, cyan-blue sidebar, semantic status palette, compact counter density, 8/16px radii, hairlines,
+restrained shadows, desktop 1440×900/1280×720 and landscape-tablet targets. Vietnamese operational wording remains
+the production default. Pixel, responsive and accessibility claims remain `NOT_AVAILABLE` until browser UAT.
 
 ## Handoff acceptance checklist
 
@@ -93,17 +93,17 @@ Phase 3 backend work must not read Galileo/Figma/design exports. Phase 4 may use
 
 Phase 4 rewrites the approved functional design in `apps/counter-web`; it does not copy exported prototype code.
 
-| Design flow             | Production route                                                         | Primary component                                    | Contract integration                                                    | Status      |
-| ----------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------- | ----------- |
-| Login and account       | `/login`, `/account`                                                     | `LoginPage`, `AccountPage`                           | `/auth/login`, `/auth/me`, `/auth/change-password`, `/auth/logout`      | IMPLEMENTED |
-| Opening-shift gate      | `/open-shift`, `/shift`                                                  | `OpenShiftPage`, `CurrentShiftPage`                  | `/shifts`, `/shifts/current`, opening-cash, preview-close, close        | IMPLEMENTED |
-| Room map and lifecycle  | `/rooms`                                                                 | `RoomMapPage`                                        | `/rooms/map`, `/sessions/open`, cleaning completion                     | IMPLEMENTED |
-| Session POS             | `/sessions/:sessionId`                                                   | `SessionPage`                                        | session detail, items, estimate, transfer, merge, checkout              | IMPLEMENTED |
-| Checkout and payment    | `/sessions/:sessionId/checkout`                                          | `CheckoutPage`                                       | repeated checkout, time adjustment, CASH/BANK_TRANSFER payment          | IMPLEMENTED |
-| Invoice and stock reads | `/invoices/*`, `/inventory`                                              | `InvoicesPage`, `InvoiceDetailPage`, `InventoryPage` | invoice list/detail/reprint and inventory balances                      | IMPLEMENTED |
-| Owner monitoring        | `/owner`, `/owner/operations`, `/owner/shifts`, `/owner/invoices/*`      | Owner dashboard plus read-only shared screens        | bootstrap, reports, room/session, shift and invoice reads               | IMPLEMENTED |
-| Owner administration    | `/owner/staff`, `/owner/rooms`, `/owner/catalog`, `/owner/inventory`     | Owner management pages                               | users, rooms/defaults, catalogue, purchase, adjustment, movement ledger | IMPLEMENTED |
-| Owner controls          | `/owner/surcharges`, `/owner/features`, `/owner/reports`, `/owner/audit` | Owner control pages                                  | surcharge rules, feature flags, reports and audit log                   | IMPLEMENTED |
-| Live state              | all authenticated shell routes                                           | `useLiveEvents`                                      | authenticated SSE, decimal cursor, reconnect, stable-event dedupe       | IMPLEMENTED |
+| Design flow             | Production route                                                         | Primary component                                    | Contract integration                                                                             | Status      |
+| ----------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------- |
+| Login and account       | `/login`, `/account`                                                     | `LoginPage`, `AccountPage`                           | `/auth/login`, `/auth/me`, `/auth/change-password`, `/auth/logout`                               | IMPLEMENTED |
+| Opening-shift gate      | `/open-shift`, `/shift`                                                  | `OpenShiftPage`, `CurrentShiftPage`                  | `/shifts`, `/shifts/current`, opening-cash, preview-close, close                                 | IMPLEMENTED |
+| Room map and lifecycle  | `/rooms`                                                                 | `RoomMapPage`                                        | `/rooms/map`, `/sessions/open`, cleaning completion                                              | IMPLEMENTED |
+| Session POS             | `/sessions/:sessionId`                                                   | `SessionPage`                                        | session detail, items, estimate, transfer, merge, checkout                                       | IMPLEMENTED |
+| Checkout and payment    | `/sessions/:sessionId/checkout`                                          | `CheckoutPage`                                       | repeated checkout, time adjustment, CASH/BANK_TRANSFER payment                                   | IMPLEMENTED |
+| Invoice and stock reads | `/invoices/*`, `/inventory`                                              | `InvoicesPage`, `InvoiceDetailPage`, `InventoryPage` | server invoice search/date/payment/cursor/limit, immutable detail/reprint and inventory balances | IMPLEMENTED |
+| Owner monitoring        | `/owner`, `/owner/operations`, `/owner/shifts`, `/owner/invoices/*`      | Owner dashboard plus read-only shared screens        | bootstrap, reports, room/session, shift and invoice reads                                        | IMPLEMENTED |
+| Owner administration    | `/owner/staff`, `/owner/rooms`, `/owner/catalog`, `/owner/inventory`     | Owner management pages                               | users, rooms/defaults, catalogue, purchase, adjustment, movement filters/detail/audit ledger     | IMPLEMENTED |
+| Owner controls          | `/owner/surcharges`, `/owner/features`, `/owner/reports`, `/owner/audit` | Owner control pages                                  | surcharge rules, feature flags, reports and audit log                                            | IMPLEMENTED |
+| Live state              | all authenticated shell routes                                           | `useLiveEvents`                                      | authenticated SSE, decimal cursor, reconnect, stable-event dedupe                                | IMPLEMENTED |
 
-Loading, empty, error, stale-version/conflict, irreversible confirmation, and SSE reconnect states are production UI states. Browser visual/manual acceptance is `NOT_AVAILABLE` in the Phase 4 implementation environment and is carried to Phase 5 UAT; this does not change the API/runtime evidence recorded in the Phase 4 acceptance document.
+Loading, empty, error, stale-version/conflict, irreversible confirmation, and SSE reconnect states are production UI states. Browser visual/manual acceptance is `NOT_AVAILABLE`; this handoff does not claim pixel parity. Invoice search is an approved additive existing-operation extension. Inventory audit fields are exposed from existing persisted columns. Session cashier metadata remains `DEFERRED` because no authoritative session opener is stored.

@@ -46,3 +46,34 @@ Status describes design evidence only. `DESIGNED` does not mean a production Rea
 
 Do not add screens for booking notifications, VAT, tips, mixed payment, manual discount, kitchen/bar notification,
 VOID, refund, reversal, or session cancellation. OpenAPI presence means `CONTRACTED`, not implemented backend code.
+
+The table above preserves the original design-evidence label. The production status is tracked explicitly below so a
+design artifact is never mistaken for implementation or browser acceptance.
+
+| Screen/state group                             | Current implementation status | Evidence / remaining gap                                                                         |
+| ---------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| AUTH-01..03                                    | IMPLEMENTED                   | `apps/counter-web/src/pages/login-page.tsx`, auth context and account route; browser UAT pending |
+| SHIFT-01..03                                   | IMPLEMENTED                   | open/current/preview/close routes and role gate; browser UAT pending                             |
+| ROOM-01..03                                    | IMPLEMENTED                   | room map/open/cleaning routes; browser UAT pending                                               |
+| SESSION-01..06                                 | IMPLEMENTED                   | session detail/items/estimate/transfer/merge; cashier metadata is DEFERRED                       |
+| INVOICE-01..02                                 | IMPLEMENTED                   | server search/date/payment/cursor/limit and Cashier print; Owner print remains forbidden         |
+| INVENTORY-01                                   | IMPLEMENTED                   | read-only balance with SKU/category/zero-stock states; low-stock DEFERRED                        |
+| OWNER-00..05                                   | IMPLEMENTED                   | supervisory/admin routes and movement audit drawer; browser UAT pending                          |
+| Shared loading/error/conflict/reconnect states | PARTIAL                       | static UI states exist; browser console/network/accessibility verification pending               |
+
+## Phase 5 implementation status
+
+The scanned export at `D:\karaoke webapp` was inventoried read-only (`App.tsx`, `data.ts`, `index.css`, `main.tsx`, all
+directly imported text specs and six image assets). Production uses its own API-backed React components; exported mock
+data/auth/router/state are not imported. The current Counter Web route set is `IMPLEMENTED` statically, with browser
+visual/responsive/accessibility status `BLOCKED` until UAT.
+
+| Target/state                       | Production evidence                                             | Status      | Remaining gap                                     |
+| ---------------------------------- | --------------------------------------------------------------- | ----------- | ------------------------------------------------- |
+| Remember username                  | `LoginPage` localStorage username only                          | IMPLEMENTED | Browser UAT                                       |
+| Server time/open-shift explanation | `OpenShiftPage` + `/operations/bootstrap`                       | IMPLEMENTED | Browser UAT                                       |
+| Checkout-awaiting-payment          | `RoomCard.activeSession.checkoutTimeOriginal`                   | IMPLEMENTED | Backend `alerts` array remains empty; browser UAT |
+| Invoice search                     | `/invoices?query=` server extension and UI search               | IMPLEMENTED | Browser/API acceptance                            |
+| Inventory audit detail             | existing movement snapshots/references exposed and Owner drawer | IMPLEMENTED | Browser/API acceptance                            |
+| Session cashier label              | no authoritative session opener in DB                           | DEFERRED    | Do not show current viewer as cashier             |
+| Low-stock alert                    | no threshold in canonical contract                              | DEFERRED    | Product decision/contract extension               |

@@ -24,24 +24,26 @@ Counter Web is an internal operations surface for a single karaoke venue with fe
 - Main stock, loose stock, and room-allocated stock are distinct concepts.
 - There is no cancellation flow, VOID, refund, or reversal flow in this product scope.
 
-## Visual decisions to confirm in Galileo AI/Figma
+## Visual decisions from the scanned export
 
-The following are deliberately not chosen by the repository:
+The read-only export at `D:\karaoke webapp` defines the reference direction now used by Counter Web:
 
-- Brand name, logo, and wordmark treatment.
-- Primary and supporting color direction.
-- Typography family and numeric font treatment.
-- Density target for room cards, tables, and forms.
-- Icon family and filled/outlined style.
-- Light-only, dark-only, or supported theme modes.
-- Target viewport widths and tablet breakpoint.
-- Visual language for financial confirmation, conflict, warning, and permission denial.
+- KARAOKE NAM PHONG internal-operations brand treatment; no unapproved logo asset is copied.
+- Inter for UI text and JetBrains Mono/tabular numerals for money and identity values.
+- Coinbase blue `#0052FF` with white canvas and neutral gray surfaces.
+- Cyan/blue supervisory sidebar gradient; no separate Owner theme.
+- Semantic green, blue, purple, red and amber status colors with text/icon/shape support.
+- 8px control radius, 16px card radius, thin hairlines and restrained shadows.
+- Desktop-first counter layout with tablet-landscape fallback; target viewports are 1440×900, 1280×720 and tablet landscape.
+- Compact tables/cards, sticky operational actions, explicit confirmation/conflict surfaces and visible focus rings.
+
+These are visual decisions only. Canonical business, role, state, money, inventory and API rules remain authoritative.
 
 ## Cashier and Owner design scope
 
 The current design stream covers the complete Cashier workflow: login/authentication states, mandatory Open Shift gate, Room Map, Open Room, Active Session POS, unused-item reduction/return, estimate, checkout-time adjustment before `PAID`, transfer, merge, payment method, irreversible payment confirmation, paid invoice/print, cleaning, current-shift close/reconciliation, read-only inventory balance, and account/password/logout states.
 
-Owner Administration is `DESIGNED` as a separate supervisory stream: staff management, room/catalog/pricing configuration, inventory writes and movement ledger, reports, settings, surcharge management, audit, and shift history. Cashier controls must not expose those OWNER commands. Conversely, OWNER screens must not expose opening cash, open/close shift, room/session mutations, payment, cleaning completion, or invoice-print commands reserved for CASHIER.
+Owner Administration is `IMPLEMENTED` as a separate supervisory stream: staff management, room/catalog/pricing configuration, inventory writes and movement ledger, reports, settings, surcharge management, audit, and shift history. Browser visual acceptance remains pending. Cashier controls must not expose those OWNER commands. Conversely, OWNER screens must not expose opening cash, open/close shift, room/session mutations, payment, cleaning completion, or invoice-print commands reserved for CASHIER.
 
 ## Design guardrails
 

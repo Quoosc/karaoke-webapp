@@ -1,6 +1,7 @@
 # Counter Web design-system foundation
 
-This document defines semantic requirements and token categories, not approved visual values. Galileo AI/Figma should propose concrete values and the user must approve them before high-fidelity implementation.
+This document records the semantic system and the concrete values observed in the read-only Figma/Galileo export at
+`D:\karaoke webapp`. It remains visual guidance only; it cannot define business, API, database or authorization behavior.
 
 ## Confirmed requirements
 
@@ -35,15 +36,18 @@ The first system should cover buttons, links, text fields, select/date controls,
 - Timestamps: show venue-local time with enough context to distinguish server time and business date.
 - Dates: use business date for shift/report views; do not derive it from a later client timestamp.
 
-## To decide in Galileo AI/Figma
+## Resolved visual tokens
 
-- Brand/logo treatment.
-- Color palette and light/dark mode.
-- Typography family and numeric font.
-- Radius/elevation character.
-- Icon family.
-- Table/card density and responsive breakpoints.
-- Toast versus inline alert emphasis for command results.
-- Print-preview visual treatment.
+| Category    | Export reference used by production                                                    |
+| ----------- | -------------------------------------------------------------------------------------- |
+| Typography  | Inter UI; JetBrains Mono/tabular numerals                                              |
+| Primary     | `#0052FF`; active `#003ECC`; light `#EFF4FF`                                           |
+| Surfaces    | white canvas; `#F7F7F7` soft surface; dark sidebar accents                             |
+| Status      | green success, blue info, purple cleaning, red danger, amber attention                 |
+| Geometry    | 8px controls, 16px cards, 20px modal; thin `#DEE1E6` hairlines                         |
+| Elevation   | restrained 1/4/8px shadows; no glassmorphism                                           |
+| Layout      | 1440×900 and 1280×720 desktop; landscape tablet fallback                               |
+| Interaction | visible focus ring, 44px primary inputs, explicit confirmation, compact sticky actions |
 
-Do not place approved-looking hex values, brand names, or final component screenshots in this repository until the user approves the visual direction.
+No export image/logo asset was copied because the export does not include license metadata. Browser contrast, focus,
+motion and responsive acceptance remain `NOT_AVAILABLE` until visual UAT.

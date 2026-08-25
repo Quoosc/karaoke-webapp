@@ -1,12 +1,12 @@
 # Counter Web UX/UI Blueprint
 
-**Status: `UI_UX_BLUEPRINT: DESIGNED`**
-**Cashier functional design:** `DESIGNED`
-**Owner functional design:** `DESIGNED`
+**Status: `UI_UX_BLUEPRINT: IMPLEMENTED / PARTIAL VISUAL UAT`**
+**Cashier functional design:** `IMPLEMENTED` (browser UAT pending)
+**Owner functional design:** `IMPLEMENTED` (browser UAT pending)
 
-Production Counter Web implementation is now `IMPLEMENTED`; browser visual/manual UAT is `BLOCKED` until a browser backend is available. The production route/API mapping and acceptance boundary are tracked in [the Counter Web roadmap](../counter-web-roadmap.md).
+Production Counter Web implementation is `IMPLEMENTED` for the contracted route set. Browser visual/manual UAT remains `BLOCKED` until a browser backend is available. The export scan, production gaps and acceptance boundary are tracked in [the Counter Web roadmap](../counter-web-roadmap.md).
 
-This folder is the functional UX/UI handoff for the internal Counter Web. It does not implement React screens, create API endpoints, or change a canonical contract. Visual exports are Phase 4 references and must not be read as Phase 3 backend authority.
+This folder is the functional UX/UI handoff for the internal Counter Web. It does not implement React screens, create API endpoints, or change a canonical contract. The scanned reference export is `D:\karaoke webapp`; it is read-only and supplies visual/layout/interaction values only.
 
 [Back to the documentation hub](../README.md)
 
@@ -26,7 +26,8 @@ This folder is the functional UX/UI handoff for the internal Counter Web. It doe
 4. `docs/api-contract.md` for the human-readable operation and implementation mapping.
 5. `docs/production-readiness-baseline-v1.md` for reliability, security, observability, and acceptance constraints.
 6. `docs/karaoke-internal-v3.3.1-corrected.dbml` for visualization only.
-7. Current implementation for evidence of what the active Counter Web roadmap actually implements.
+7. Scanned Figma/Galileo export for visual/layout/interaction reference only.
+8. Current implementation for evidence of what the active Counter Web roadmap actually implements.
 
 If a mockup conflicts with a higher source, the source wins. Record a missing decision as `CONTRACT_GAP`; do not silently invent it.
 
@@ -55,7 +56,7 @@ Canonical business and API documents
 
 Figma/Galileo design and exported code are not business sources. They are not read during Phase 3 backend implementation. Phase 4 may consult them for visual reference only; exported code is never copied directly into production, added as a runtime dependency, or allowed to define architecture, business logic, API contracts, routing, authentication, state management, or calculations.
 
-Any design-reference/export folder remains outside the canonical documentation chain. Assets/icons may be reused in Phase 4 only after origin and license review.
+The export remains outside the canonical documentation chain, is not a workspace package or runtime dependency, and is not committed to `karaoke-webapp`. No exported mock API, fake data, auth, router or state manager is used by production. Its image assets have no license metadata, so none were copied into production.
 
 ## Rules for design output
 
@@ -67,8 +68,8 @@ Any design-reference/export folder remains outside the canonical documentation c
 
 ## Visual decisions outside the contract freeze
 
-Brand/logo treatment, color direction, typography, density, icon style, themes, and viewport details are visual decisions. They cannot change the frozen API, role, state, money, or lifecycle contract.
+The scanned export fixes the visual direction used by production: Inter typography, JetBrains Mono for numeric values, Coinbase blue `#0052FF`, white canvas, neutral gray surfaces, cyan/blue sidebar gradient, semantic green/blue/purple/red/amber states, 8/16px radii, thin hairlines and restrained shadows. These values are visual-only and cannot change the frozen API, role, state, money, or lifecycle contract.
 
 ## Current design scope
 
-Cashier functional design covers authentication, Open Shift, Room Map, sessions/items, estimate, checkout, transfer, merge, payment, paid invoice/print, cleaning, close/reconciliation, read-only inventory, and account/logout. Owner functional design covers supervision, users, room/catalog/pricing configuration, inventory administration, reports, settings, and audit. Production React implements these route groups in `apps/counter-web`; OWNER controls never expose CASHIER operational commands. Browser visual, responsive and accessibility acceptance remains a Phase 5 gate.
+Cashier functional design covers authentication, Open Shift, Room Map, sessions/items, estimate, checkout, transfer, merge, payment, paid invoice/print, cleaning, close/reconciliation, read-only inventory, and account/logout. Owner functional design covers supervision, users, room/catalog/pricing configuration, inventory administration, reports, settings, and audit. Production React implements these route groups in `apps/counter-web`; OWNER controls never expose CASHIER operational commands. Browser visual, responsive and accessibility acceptance remains a Phase 5 gate; current status is `PARTIAL` until real browser evidence exists.

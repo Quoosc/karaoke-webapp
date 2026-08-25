@@ -1,6 +1,7 @@
 # Counter Web UX traceability matrix
 
-Every API path below exists in `docs/openapi-v1.yaml`. `Planned backend slice` describes future implementation work; it is not a claim that the endpoint already exists in the running API.
+Every API path below exists in `docs/openapi-v1.yaml`. This matrix records the current design → operationId → response
+contract → production component trace. `IMPLEMENTED` means code evidence exists; browser acceptance is tracked separately.
 
 | UX flow/screen                    | Business rule source                                                           | OpenAPI operation/path                                                                                                                                                                                  | Database invariant                                                                                | Planned backend slice       | Notes/status                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------ |
@@ -49,4 +50,20 @@ Every API path below exists in `docs/openapi-v1.yaml`. `Planned backend slice` d
 | Confirm Payment is irreversible and transitions room to CLEANING       | PDF v3.3.1 pp. 14-22; Database Design 5.8, 7.6, 9             | `POST /sessions/{sessionId}/payment`                                                | PAID invoice/children append-only; atomic payment/session/room transaction                               | CONTRACTED |
 | Cashier can read inventory balance but cannot write stock or ledger    | PDF v3.3.1 pp. 22-26, 40-43; OpenAPI role declarations        | `GET /inventory/balances`                                                           | Global MAIN/LOOSE stock separated from ROOM_ALLOCATED session stock                                      | CONTRACTED |
 
-Owner Administration is `DESIGNED` as a separate supervisory stream. Public booking and all reversal/cancellation flows are `DEFERRED` or `OUT_OF_SCOPE` as defined by the frozen contract.
+Owner Administration is `IMPLEMENTED` as a separate supervisory stream. Public booking and all reversal/cancellation flows are `DEFERRED` or `OUT_OF_SCOPE` as defined by the frozen contract.
+
+## Phase 5 approved resolution application
+
+| Finding area                       | Contract resolution                                                            | Production mapping                             | Status                                       |
+| ---------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------- | -------------------------------------------- |
+| Remember username                  | Frontend-only; username only in localStorage                                   | `LoginPage`                                    | IMPLEMENTED                                  |
+| Pre-open server time/business date | Existing bootstrap server time; business date explained as established on open | `OpenShiftPage`                                | IMPLEMENTED                                  |
+| Invoice search                     | Additive `GET /invoices?query=` server filter                                  | invoices DTO/service/generated client/UI       | IMPLEMENTED                                  |
+| Movement audit detail              | Expose existing persisted references/snapshots in movement response            | inventory mapper/generated client/Owner drawer | IMPLEMENTED                                  |
+| Session cashier                    | No authoritative opener in `room_sessions`                                     | UI shows unavailable; no viewer substitution   | DEFERRED                                     |
+| Low-stock                          | No magic threshold                                                             | zero-stock only; low-stock omitted             | DEFERRED                                     |
+| Owner print                        | Frozen CASHIER-only print authority                                            | Owner inspect; Cashier print                   | SPEC_CONFLICT resolved in favor of canonical |
+| Room history                       | Session segments and billing-group transfer timeline only                      | session detail UI                              | DESIGN_OUTDATED independent history          |
+
+The scanned Figma/Galileo export remains visual reference only. No exported mock data, API, auth, router or state manager
+is imported into production.

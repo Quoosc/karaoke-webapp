@@ -1,11 +1,12 @@
 # Counter Web user flows
 
-Each flow names existing OpenAPI paths. UI labels and route names are proposals; business outcomes are server-authoritative.
+Each flow names existing OpenAPI paths. Production route names are recorded where implemented; business outcomes remain
+server-authoritative.
 Flows 2-12 are CASHIER operational flows unless a read is explicitly shared; OWNER does not inherit their commands.
 
 ## 1. Login and password change
 
-1. User submits credentials to `POST /auth/login`.
+1. User submits credentials to `POST /auth/login`; the UI may remember username only and never stores password/token/CSRF.
 2. On success, load `GET /operations/bootstrap` and connect `/events/stream`.
 3. Offer normal authenticated password change through `POST /auth/change-password`. Forced password change is `DEFERRED`; do not invent a response flag or route.
 4. On `401`, show an actionable invalid-session message without echoing credentials. On `423`, show account locked. On `429`, show rate-limit recovery guidance.
@@ -109,3 +110,16 @@ The variance does not mutate invoices, revenue, or stock. A close conflict keeps
 3. Show the append-only movement/audit result from the response.
 
 Cashier controls are not shown. The UI never edits a balance in place or treats a stocktake adjustment as a sale/return.
+
+## 14. Read-only audit and search extensions
+
+1. Invoice list uses `GET /invoices` with server-side `query`, business-date range, payment method, cursor and limit.
+2. Owner movement ledger uses `GET /inventory/movements` and opens a detail drawer for the persisted request, actor,
+   invoice/session references and before/after balance snapshots.
+3. These are additive read paths; no mutation role or database migration changes.
+
+## 15. Explicit limits
+
+- Low-stock alerts remain `DEFERRED`; zero stock is not labelled low stock.
+- Session cashier is not shown as the current viewer because no authoritative session opener is stored.
+- Independent long-term room history and Owner invoice print remain outside the frozen contract.

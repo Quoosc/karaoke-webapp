@@ -45,3 +45,8 @@ only public operation, and no missing role/public classification may be inferred
   displayed.
 - A production screen is not `IMPLEMENTED` merely because this matrix marks it `DESIGNED` or OpenAPI marks it
   `CONTRACTED`.
+
+Phase 5 additions are read-only contract extensions: invoice `query` search and persisted inventory movement audit
+fields. They do not alter role authority. OWNER may inspect invoice/movement metadata but cannot print invoices or
+execute Cashier room/session/payment commands. Session cashier metadata remains unavailable because the database does not
+store an authoritative session opener.
