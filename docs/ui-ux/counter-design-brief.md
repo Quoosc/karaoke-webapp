@@ -41,7 +41,7 @@ These are visual decisions only. Canonical business, role, state, money, invento
 
 ## Cashier and Owner design scope
 
-The current design stream covers the complete Cashier workflow: login/authentication states, mandatory Open Shift gate, Room Map, Open Room, Active Session POS, unused-item reduction/return, estimate, checkout-time adjustment before `PAID`, transfer, merge, payment method, irreversible payment confirmation, paid invoice/print, cleaning, current-shift close/reconciliation, read-only inventory balance, and account/password/logout states.
+The design stream covers the complete Cashier workflow and production implementation is `IMPLEMENTED, TESTED` at API/static-gate level: login/authentication states, mandatory Open Shift gate, Room Map, Open Room, Active Session POS, unused-item reduction/return, estimate, checkout-time adjustment before `PAID`, transfer, merge, payment method, irreversible payment confirmation, paid invoice/print, cleaning, current-shift close/reconciliation, read-only inventory balance, and account/password/logout states. Browser verification is still `BLOCKED`.
 
 Owner Administration is `IMPLEMENTED` as a separate supervisory stream: staff management, room/catalog/pricing configuration, inventory writes and movement ledger, reports, settings, surcharge management, audit, and shift history. Browser visual acceptance remains pending. Cashier controls must not expose those OWNER commands. Conversely, OWNER screens must not expose opening cash, open/close shift, room/session mutations, payment, cleaning completion, or invoice-print commands reserved for CASHIER.
 

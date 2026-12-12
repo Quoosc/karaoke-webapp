@@ -34,9 +34,12 @@ Failure states: no open shift, room state changed, insufficient stock, stale ver
 1. In session detail, add an item with `POST /sessions/{sessionId}/items`.
 2. Change quantity with `PATCH /sessions/{sessionId}/items/{itemId}` and an `If-Match` version.
 3. If unused defaults are returned, collect the server-required disposition before submitting.
-4. Refresh session detail and show the resulting allocation/movement state.
+4. Keep these controls available while the session is ACTIVE and pre-PAID, including after checkout has started.
+5. After a post-checkout edit, retain both checkout timestamps, mark the prior quote stale and direct the Cashier back
+   to checkout for an authoritative recalculation at the stored effective checkout time.
+6. Refresh session detail and show the resulting allocation/movement state.
 
-The UI must not calculate stock or return destinations. On `409`/`412`, preserve the user's context and reload authoritative state.
+The UI must not calculate stock or return destinations. On `409`/`412`, preserve the user's context and reload authoritative state. After checkout, only transfer, merge and resume are disabled; item/return/payment-method edits remain available until `PAID`.
 
 ## 5. Edit allowed pre-PAID data
 

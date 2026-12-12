@@ -32,17 +32,17 @@ Status describes design evidence only. `DESIGNED` does not mean a production Rea
 
 ## Design coverage by domain
 
-| Domain                                                   | Status      | Evidence                                     |
-| -------------------------------------------------------- | ----------- | -------------------------------------------- |
-| Authentication/account/normal password change            | DESIGNED    | `AUTH-01` to `AUTH-03`                       |
-| Forced password change                                   | DEFERRED    | No frozen OpenAPI field or behavior          |
-| Cashier shift/room/session/payment workflow              | DESIGNED    | `SHIFT-*`, `ROOM-*`, `SESSION-*`             |
-| Paid invoice read and Cashier print                      | DESIGNED    | `INVOICE-01`, `INVOICE-02`                   |
-| Inventory balance and Owner administration               | DESIGNED    | `INVENTORY-01`, `OWNER-03`                   |
-| Owner supervision/administration                         | DESIGNED    | `OWNER-00` to `OWNER-05`                     |
-| Loading/empty/reconnect/stale/conflict/permission states | DESIGNED    | `screen-state-matrix.md`                     |
-| Production React screens                                 | IMPLEMENTED | Counter Web code exists; browser UAT pending |
-| Public booking/public Web                                | DEFERRED    | Outside internal v1                          |
+| Domain                                                   | Status      | Evidence                                                        |
+| -------------------------------------------------------- | ----------- | --------------------------------------------------------------- |
+| Authentication/account/normal password change            | DESIGNED    | `AUTH-01` to `AUTH-03`                                          |
+| Forced password change                                   | DEFERRED    | No frozen OpenAPI field or behavior                             |
+| Cashier shift/room/session/payment workflow              | DESIGNED    | `SHIFT-*`, `ROOM-*`, `SESSION-*`                                |
+| Paid invoice read and Cashier print                      | DESIGNED    | `INVOICE-01`, `INVOICE-02`                                      |
+| Inventory balance and Owner administration               | DESIGNED    | `INVENTORY-01`, `OWNER-03`                                      |
+| Owner supervision/administration                         | DESIGNED    | `OWNER-00` to `OWNER-05`                                        |
+| Loading/empty/reconnect/stale/conflict/permission states | DESIGNED    | `screen-state-matrix.md`                                        |
+| Production React screens                                 | IMPLEMENTED | Contracted routes/workflows exist; core browser journeys passed |
+| Public booking/public Web                                | DEFERRED    | Outside internal v1                                             |
 
 Do not add screens for booking notifications, VAT, tips, mixed payment, manual discount, kitchen/bar notification,
 VOID, refund, reversal, or session cancellation. OpenAPI presence means `CONTRACTED`, not implemented backend code.
@@ -50,23 +50,23 @@ VOID, refund, reversal, or session cancellation. OpenAPI presence means `CONTRAC
 The table above preserves the original design-evidence label. The production status is tracked explicitly below so a
 design artifact is never mistaken for implementation or browser acceptance.
 
-| Screen/state group                             | Current implementation status | Evidence / remaining gap                                                                         |
-| ---------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------ |
-| AUTH-01..03                                    | IMPLEMENTED                   | `apps/counter-web/src/pages/login-page.tsx`, auth context and account route; browser UAT pending |
-| SHIFT-01..03                                   | IMPLEMENTED                   | open/current/preview/close routes and role gate; browser UAT pending                             |
-| ROOM-01..03                                    | IMPLEMENTED                   | room map/open/cleaning routes; browser UAT pending                                               |
-| SESSION-01..06                                 | IMPLEMENTED                   | session detail/items/estimate/transfer/merge; cashier metadata is DEFERRED                       |
-| INVOICE-01..02                                 | IMPLEMENTED                   | server search/date/payment/cursor/limit and Cashier print; Owner print remains forbidden         |
-| INVENTORY-01                                   | IMPLEMENTED                   | read-only balance with SKU/category/zero-stock states; low-stock DEFERRED                        |
-| OWNER-00..05                                   | IMPLEMENTED                   | supervisory/admin routes and movement audit drawer; browser UAT pending                          |
-| Shared loading/error/conflict/reconnect states | PARTIAL                       | static UI states exist; browser console/network/accessibility verification pending               |
+| Screen/state group                             | Current implementation status | Evidence / remaining gap                                                                                        |
+| ---------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| AUTH-01..03                                    | IMPLEMENTED                   | browser login/logout and role entry passed; not all expiry/deep-link variants were exercised in browser         |
+| SHIFT-01..03                                   | IMPLEMENTED                   | review confirmation, opening-cash modal, blocker links, exact signed variance and close summary                 |
+| ROOM-01..03                                    | IMPLEMENTED                   | live map, checkout badge/estimate time, open defaults and cleaning confirmation                                 |
+| SESSION-01..06                                 | IMPLEMENTED, TESTED           | canonical post-checkout item reconciliation and stored-time quote replay have PostgreSQL/API evidence           |
+| INVOICE-01..02                                 | IMPLEMENTED                   | debounced search, dates, cursor, full immutable detail and Cashier-only record-print                            |
+| INVENTORY-01                                   | IMPLEMENTED                   | read-only SKU/category/exact availability and explicit zero/not-tracked states                                  |
+| OWNER-00..05                                   | IMPLEMENTED                   | authoritative dashboard/live view, shift detail, administration, inventory, settings, reports and audit         |
+| Shared loading/error/conflict/reconnect states | IMPLEMENTED                   | Escape focus return passed; browser offline/reconnect and remaining interactive states were not fully exercised |
 
 ## Phase 5 implementation status
 
 The scanned export at `D:\karaoke webapp` was inventoried read-only (`App.tsx`, `data.ts`, `index.css`, `main.tsx`, all
 directly imported text specs and six image assets). Production uses its own API-backed React components; exported mock
-data/auth/router/state are not imported. The current Counter Web route set is `IMPLEMENTED` statically, with browser
-visual/responsive/accessibility status `BLOCKED` until UAT.
+data/auth/router/state are not imported. Core Cashier and Owner browser journeys and selected responsive/focus checks
+passed; exhaustive visual and accessibility acceptance remains open.
 
 | Target/state                       | Production evidence                                             | Status      | Remaining gap                                     |
 | ---------------------------------- | --------------------------------------------------------------- | ----------- | ------------------------------------------------- |

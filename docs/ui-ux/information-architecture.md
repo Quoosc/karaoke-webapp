@@ -23,7 +23,7 @@ Counter Web
     └── Logout                   (POST /auth/logout)
 ```
 
-Owner Administration is a separate `IMPLEMENTED` navigation stream: users, rooms/catalog/pricing, inventory administration, shift history, reports, settings, and audit. It never exposes CASHIER operational commands. Browser visual acceptance remains pending.
+Owner Administration is a separate `IMPLEMENTED` production navigation stream: users, rooms/catalog/pricing, inventory administration, shift history/detail, reports, settings, and audit. Owner keeps read-only access to Cashier workflows. Browser evidence for navigation, room defaults, invoice access and shift detail is recorded in the roadmap.
 
 ```text
 Owner Administration

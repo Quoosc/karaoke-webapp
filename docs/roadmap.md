@@ -5,10 +5,10 @@
 
 This file is an index, not a second source of phase detail. The two roadmap files below are the only delivery-tracking authorities. Canonical business, database, HTTP/SSE, and production-readiness documents remain authoritative for behavior.
 
-| Roadmap                                            | Scope                                                              | Status                                                      | Next gate                                                         |
-| -------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------------------- |
-| [Backend + Counter Web V1](counter-web-roadmap.md) | Internal platform, contracts, backend, Counter Web and browser UAT | IMPLEMENTED through Phase 4; Phase 5 BLOCKED on browser UAT | Run the Phase 5 browser checklist and stabilize P0/P1/P2 findings |
-| [Public Web V2](public-web-roadmap.md)             | Public content, public API, booking and promotion context          | DEFERRED                                                    | Counter Web V1 acceptance and a separate public contract          |
+| Roadmap                                            | Scope                                                              | Status                                                           | Next gate                                                |
+| -------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------- | -------------------------------------------------------- |
+| [Backend + Counter Web V1](counter-web-roadmap.md) | Internal platform, contracts, backend, Counter Web and browser UAT | RELEASE CANDIDATE. Production audit and core browser UAT passed. | Validate production controls and pilot readiness.        |
+| [Public Web V2](public-web-roadmap.md)             | Public content, public API, booking and promotion context          | DEFERRED                                                         | Counter Web V1 acceptance and a separate public contract |
 
 ## Operating rules
 

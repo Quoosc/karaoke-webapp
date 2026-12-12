@@ -23,18 +23,22 @@ only public operation, and no missing role/public classification may be inferred
 | Items/returns/estimate          | `/sessions/{sessionId}/items*`, `/estimate`                        | Forbidden         | Allowed                                 | Server owns stock and calculation                                       |
 | Checkout/time/payment method    | `/checkout`, `/time-adjustment`, `/payment-method`                 | Forbidden         | Allowed                                 | CASHIER only                                                            |
 | Transfer/merge/payment          | `/transfer`, `/merge`, `/payment`                                  | Forbidden         | Allowed                                 | CASHIER only; irreversible payment                                      |
-| Paid invoice list/detail        | `GET /invoices*`                                                   | Read              | Read                                    | No VOID/refund/reversal                                                 |
-| Invoice print/reprint           | `POST /invoices/{invoiceId}/print`                                 | Forbidden         | Allowed                                 | CASHIER command; print is post-payment                                  |
-| Cashier management              | `/users*`                                                          | Administer        | Forbidden                               | OWNER only; soft-disable/lock/reset                                     |
-| Category/unit/product reads     | `GET /categories`, `GET /units`, `GET /products*`                  | Read              | Read                                    | Needed for administration/operation                                     |
-| Category/unit/product writes    | `POST/PATCH /categories*`, `/units*`, `/products*`                 | Administer        | Forbidden                               | OWNER only                                                              |
-| Inventory balances              | `GET /inventory/balances`                                          | Read              | Read                                    | CASHIER is read-only                                                    |
-| Purchase/stocktake/adjustment   | `POST /inventory/purchases`, `POST /inventory/adjustments`         | Administer        | Forbidden                               | OWNER only; reason required                                             |
-| Movement ledger                 | `GET /inventory/movements`                                         | Read              | Forbidden                               | OWNER administrative history                                            |
-| Reports                         | `/reports/revenue`, `/reports/inventory`                           | Read              | Forbidden                               | OWNER only                                                              |
-| Feature flags/surcharge rules   | `/settings/*`                                                      | Administer        | Forbidden                               | OWNER only                                                              |
-| Audit log                       | `GET /audit-logs`                                                  | Read              | Forbidden                               | OWNER only                                                              |
-| SSE/replay cursor               | `GET /events/stream`, `PUT /events/seen`                           | Allowed           | Allowed                                 | Authenticated; client dedupe is implemented, browser UAT pending        |
+
+Item additions, quantity/unused-return changes and payment-method selection remain CASHIER-authorized while the session
+is ACTIVE and pre-PAID, including after checkout starts. Transfer, merge and resume are the operations disabled once
+`checkout_time_original` exists. OWNER does not inherit any of these commands.
+| Paid invoice list/detail | `GET /invoices*` | Read | Read | No VOID/refund/reversal |
+| Invoice print/reprint | `POST /invoices/{invoiceId}/print` | Forbidden | Allowed | CASHIER command; print is post-payment |
+| Cashier management | `/users*` | Administer | Forbidden | OWNER only; soft-disable/lock/reset |
+| Category/unit/product reads | `GET /categories`, `GET /units`, `GET /products*` | Read | Read | Needed for administration/operation |
+| Category/unit/product writes | `POST/PATCH /categories*`, `/units*`, `/products*` | Administer | Forbidden | OWNER only |
+| Inventory balances | `GET /inventory/balances` | Read | Read | CASHIER is read-only |
+| Purchase/stocktake/adjustment | `POST /inventory/purchases`, `POST /inventory/adjustments` | Administer | Forbidden | OWNER only; reason required |
+| Movement ledger | `GET /inventory/movements` | Read | Forbidden | OWNER administrative history |
+| Reports | `/reports/revenue`, `/reports/inventory` | Read | Forbidden | OWNER only |
+| Feature flags/surcharge rules | `/settings/*` | Administer | Forbidden | OWNER only |
+| Audit log | `GET /audit-logs` | Read | Forbidden | OWNER only |
+| SSE/replay cursor | `GET /events/stream`, `PUT /events/seen` | Allowed | Allowed | Authenticated; client dedupe is implemented, browser UAT pending |
 
 ## UI enforcement rules
 

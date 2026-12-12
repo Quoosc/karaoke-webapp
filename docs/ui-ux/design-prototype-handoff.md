@@ -2,10 +2,10 @@
 
 ## Status
 
-- `UI_UX_BLUEPRINT: IMPLEMENTED / PARTIAL VISUAL UAT`
-- `CASHIER_FUNCTIONAL_DESIGN: IMPLEMENTED`
-- `OWNER_FUNCTIONAL_DESIGN: IMPLEMENTED`
-- `BROWSER_VISUAL_UAT: NOT_AVAILABLE`
+- `UI_UX_BLUEPRINT: DESIGNED`
+- `CASHIER_PRODUCTION_WORKFLOW: IMPLEMENTED, TESTED` for the core journey
+- `OWNER_PRODUCTION_WORKFLOW: IMPLEMENTED, TESTED` for the covered screens and actions
+- `BROWSER_VISUAL_UAT: PARTIAL`. See the [Counter Web roadmap](../counter-web-roadmap.md) for viewport coverage and remaining checks.
 
 This handoff records functional design only. Any Galileo/Figma/export material is a Phase 4 visual reference; canonical business/API/database documents remain authoritative.
 
@@ -55,6 +55,9 @@ Show loading, empty, validation error, permission denied, stale version/conflict
 - `business_date` comes from the shift and does not change at midnight.
 - Estimates do not create an invoice or start checkout.
 - Checkout records the immutable original time; after checkout, transfer, merge, and resume are forbidden.
+- Before `PAID`, item additions, quantity/unused-return edits and payment-method changes remain allowed after checkout.
+  Those edits do not change either checkout timestamp; they invalidate the current quote and checkout replay recalculates
+  at the stored effective checkout time.
 - Transfer keeps one session and its allocated stock; it does not create a new billing root or movement.
 - Merge requires compatible surcharge snapshots.
 - Final totals round up once to 1,000 VND.
@@ -106,4 +109,4 @@ Phase 4 rewrites the approved functional design in `apps/counter-web`; it does n
 | Owner controls          | `/owner/surcharges`, `/owner/features`, `/owner/reports`, `/owner/audit` | Owner control pages                                  | surcharge rules, feature flags, reports and audit log                                            | IMPLEMENTED |
 | Live state              | all authenticated shell routes                                           | `useLiveEvents`                                      | authenticated SSE, decimal cursor, reconnect, stable-event dedupe                                | IMPLEMENTED |
 
-Loading, empty, error, stale-version/conflict, irreversible confirmation, and SSE reconnect states are production UI states. Browser visual/manual acceptance is `NOT_AVAILABLE`; this handoff does not claim pixel parity. Invoice search is an approved additive existing-operation extension. Inventory audit fields are exposed from existing persisted columns. Session cashier metadata remains `DEFERRED` because no authoritative session opener is stored.
+Loading, empty, error, stale-version/conflict, irreversible confirmation, and SSE reconnect states are production UI states. The browser checks are documented in the roadmap. Invoice search is an approved additive existing-operation extension. Inventory audit fields are exposed from existing persisted columns. Session cashier metadata remains `DEFERRED` because no authoritative session opener is stored.

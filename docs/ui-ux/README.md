@@ -1,10 +1,10 @@
 # Counter Web UX/UI Blueprint
 
-**Status: `UI_UX_BLUEPRINT: IMPLEMENTED / PARTIAL VISUAL UAT`**
-**Cashier functional design:** `IMPLEMENTED` (browser UAT pending)
-**Owner functional design:** `IMPLEMENTED` (browser UAT pending)
+**Status: `UI_UX_BLUEPRINT: DESIGNED / CORE BROWSER UAT TESTED`**
+**Cashier production workflow:** `IMPLEMENTED, TESTED` for the core journey
+**Owner production workflow:** `IMPLEMENTED, TESTED` for the covered screens and actions
 
-Production Counter Web implementation is `IMPLEMENTED` for the contracted route set. Browser visual/manual UAT remains `BLOCKED` until a browser backend is available. The export scan, production gaps and acceptance boundary are tracked in [the Counter Web roadmap](../counter-web-roadmap.md).
+Production Counter Web implements the core Cashier/Owner workflows, canonical post-checkout reconciliation, intent-stable commands, live-state convergence and modal accessibility primitives. Browser UAT coverage and remaining visual checks are listed in [the Counter Web roadmap](../counter-web-roadmap.md).
 
 This folder is the functional UX/UI handoff for the internal Counter Web. It does not implement React screens, create API endpoints, or change a canonical contract. The scanned reference export is `D:\karaoke webapp`; it is read-only and supplies visual/layout/interaction values only.
 
@@ -72,4 +72,4 @@ The scanned export fixes the visual direction used by production: Inter typograp
 
 ## Current design scope
 
-Cashier functional design covers authentication, Open Shift, Room Map, sessions/items, estimate, checkout, transfer, merge, payment, paid invoice/print, cleaning, close/reconciliation, read-only inventory, and account/logout. Owner functional design covers supervision, users, room/catalog/pricing configuration, inventory administration, reports, settings, and audit. Production React implements these route groups in `apps/counter-web`; OWNER controls never expose CASHIER operational commands. Browser visual, responsive and accessibility acceptance remains a Phase 5 gate; current status is `PARTIAL` until real browser evidence exists.
+Cashier functional design covers authentication, Open Shift, Room Map, sessions/items, estimate, checkout, transfer, merge, payment, paid invoice/print, cleaning, close/reconciliation, read-only inventory, and account/logout. Owner functional design covers supervision, users, room/catalog/pricing configuration, inventory administration, reports, settings, and audit. Production React contains these route groups in `apps/counter-web`. OWNER controls must never expose CASHIER operational commands. Core browser journeys passed; broader visual, responsive and accessibility acceptance remains partial. See the [Counter Web roadmap](../counter-web-roadmap.md) for current evidence.

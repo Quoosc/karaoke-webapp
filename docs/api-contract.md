@@ -194,10 +194,10 @@ business mutation transaction. Status is evidence-based: an OpenAPI row alone is
 | Rooms      | POST   | `/rooms/{roomId}/cleaning/complete`     | `completeCleaning`       | CASHIER        | I, V        | Room is CLEANING                                   | Idempotency; room                                  | `ROOM_NOT_AVAILABLE`, `VERSION_MISMATCH`                        | IMPLEMENTED, TESTED                                  |
 | Sessions   | POST   | `/sessions/open`                        | `openRoomSession`        | CASHIER        | I           | Open shift; AVAILABLE room                         | Idempotency; shift; room; stock                    | `SHIFT_NOT_OPEN`, `ROOM_UNAVAILABLE`, `INSUFFICIENT_STOCK`      | IMPLEMENTED, TESTED                                  |
 | Sessions   | GET    | `/sessions/{sessionId}`                 | `getSession`             | OWNER, CASHIER | No          | Session exists                                     | Read                                               | `AUTH_REQUIRED`                                                 | IMPLEMENTED, TESTED                                  |
-| Sessions   | POST   | `/sessions/{sessionId}/items`           | `addSessionItem`         | CASHIER        | I, V        | ACTIVE; checkout not started                       | Idempotency; session/item/stock                    | `SESSION_NOT_ACTIVE`, `INSUFFICIENT_STOCK`, `VERSION_MISMATCH`  | IMPLEMENTED, TESTED                                  |
-| Sessions   | PATCH  | `/sessions/{sessionId}/items/{itemId}`  | `setSessionItemQuantity` | CASHIER        | I, V        | ACTIVE; valid return disposition                   | Idempotency; session/item/stock                    | `INVALID_RETURN_DISPOSITION`, `STOCK_BALANCE_WOULD_BE_NEGATIVE` | IMPLEMENTED, TESTED                                  |
+| Sessions   | POST   | `/sessions/{sessionId}/items`           | `addSessionItem`         | CASHIER        | I, V        | ACTIVE/pre-PAID, including after checkout started  | Idempotency; session/item/stock; invalidate quote  | `SESSION_NOT_ACTIVE`, `INSUFFICIENT_STOCK`, `VERSION_MISMATCH`  | IMPLEMENTED, TESTED                                  |
+| Sessions   | PATCH  | `/sessions/{sessionId}/items/{itemId}`  | `setSessionItemQuantity` | CASHIER        | I, V        | ACTIVE/pre-PAID; valid return disposition          | Idempotency; session/item/stock; invalidate quote  | `INVALID_RETURN_DISPOSITION`, `STOCK_BALANCE_WOULD_BE_NEGATIVE` | IMPLEMENTED, TESTED                                  |
 | Sessions   | POST   | `/sessions/{sessionId}/estimate`        | `calculateEstimate`      | CASHIER        | I           | ACTIVE session                                     | Idempotency; session/quote                         | `SESSION_NOT_ACTIVE`, `CONCURRENT_MODIFICATION`                 | IMPLEMENTED, TESTED                                  |
-| Sessions   | POST   | `/sessions/{sessionId}/checkout`        | `startCheckout`          | CASHIER        | I, V        | ACTIVE; checkout pair unset or replay              | Idempotency; session/segments/quote                | `CHECKOUT_ALREADY_STARTED`, `VERSION_MISMATCH`                  | IMPLEMENTED, TESTED                                  |
+| Sessions   | POST   | `/sessions/{sessionId}/checkout`        | `startCheckout`          | CASHIER        | I, V        | ACTIVE; checkout pair unset or replay              | Idempotency; session/segments/current quote        | `SESSION_NOT_ACTIVE`, `VERSION_MISMATCH`                        | IMPLEMENTED, TESTED                                  |
 | Sessions   | POST   | `/sessions/{sessionId}/time-adjustment` | `adjustSessionTime`      | CASHIER        | I, V        | Checkout started; pre-PAID; within 30 minutes      | Idempotency; root/segments/quote                   | `CHECKOUT_TIME_OUT_OF_RANGE`, `ALREADY_PAID`                    | IMPLEMENTED, TESTED                                  |
 | Sessions   | PUT    | `/sessions/{sessionId}/payment-method`  | `selectPaymentMethod`    | CASHIER        | I, V        | ACTIVE; checkout started                           | Idempotency; root session                          | `CHECKOUT_NOT_STARTED`, `VERSION_MISMATCH`                      | IMPLEMENTED, TESTED                                  |
 | Sessions   | POST   | `/sessions/{sessionId}/transfer`        | `transferSession`        | CASHIER        | I, V        | ACTIVE; no checkout; target AVAILABLE              | Idempotency; shift; rooms UUID ASC; session        | `ROOM_UNAVAILABLE`, `CHECKOUT_ALREADY_STARTED`                  | IMPLEMENTED, TESTED                                  |
@@ -256,8 +256,10 @@ and its snapshot are immutable.
 
 CASHIER requires an OPEN shift and AVAILABLE room. Opening creates the active session/root, first room segment, server
 snapshots, default items, room allocation movements, audit, and outbox atomically. Item increases allocate stock;
-decreases use the documented return disposition and invalidate the current quote. No client sends price, shift, date,
-surcharge, or calculated amount.
+decreases use the documented return disposition and invalidate the current quote. These item and unused-return edits
+remain allowed while the session is ACTIVE and pre-PAID, including after checkout starts. They do not change
+`checkout_time_original` or `checkout_time`, do not resume the room timer, and do not create an invoice. No client sends
+price, shift, date, surcharge, or calculated amount.
 
 ### Return unused item
 
@@ -268,7 +270,10 @@ There is no separate return endpoint. CASHIER uses `setSessionItemQuantity`; the
 
 Estimate persists a server-time quote but creates no invoice and does not start checkout. First checkout sets both
 `checkout_time_original` and `checkout_time`; the original is immutable. Pre-PAID adjustment is bounded to the canonical
-non-cumulative 30-minute rule. Checkout does not create a draft invoice and the session remains `ACTIVE` until payment.
+non-cumulative 30-minute rule. Repeated checkout returns the current checkout quote; if an allowed pre-PAID item/return
+edit invalidated that quote, the server recalculates it at the stored `checkout_time`, never at a new server timestamp.
+Checkout does not create a draft invoice and the session remains `ACTIVE` until payment. Transfer, merge and resume are
+forbidden once `checkout_time_original` exists, while item/return/payment-method edits remain allowed until `PAID`.
 
 ### Transfer and merge
 

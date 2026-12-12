@@ -33,8 +33,8 @@ When sources conflict, stop the affected work with `CONTRACT_BLOCKED`/`CONTRACT_
 - Phase 2: `IMPLEMENTED`, `TESTED` for the reviewed foundation scope.
 - Phase 2.5: `CONTRACTED`, `DESIGNED`.
 - Phase 3 and 3.1: `IMPLEMENTED`, `TESTED` for the frozen internal API boundary and corrective acceptance.
-- Phase 4 Counter Web: `IMPLEMENTED`; runtime/API integration is substantially verified and browser visual UAT remains pending.
-- Phase 5 Counter Web UAT: `BLOCKED` until a browser backend is available.
+- Phase 4 Counter Web: Core Cashier/Owner paths are implemented. The production dependency audit passed after remediation.
+- Phase 5 Counter Web UAT: Core browser journeys passed on an isolated stack. See the Counter Web roadmap for the exact screen coverage, unverified design details and production prerequisites.
 - Public Web V2: `DEFERRED`.
 
 ## Documentation conventions
