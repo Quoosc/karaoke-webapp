@@ -194,7 +194,6 @@ export class SessionsService {
       responseStatus: 200,
       operation: async (tx, requestId) => {
         const session = await this.lockedActive(tx, sessionId, version);
-        await this.ensureCheckoutNotStarted(tx, session.billingRootSessionId);
         const unit = await tx.productUnit.findUnique({
           where: { id: body.productUnitId },
           include: { product: { include: { baseUnit: true } } },
@@ -257,7 +256,6 @@ export class SessionsService {
       responseStatus: 200,
       operation: async (tx, requestId) => {
         const session = await this.lockedActive(tx, sessionId, version);
-        await this.ensureCheckoutNotStarted(tx, session.billingRootSessionId);
         const item = await tx.sessionItem.findUnique({
           where: { id: itemId },
           include: { product: { include: { units: true } } },

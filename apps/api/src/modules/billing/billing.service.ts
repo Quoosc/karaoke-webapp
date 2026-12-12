@@ -51,7 +51,7 @@ export class BillingService {
       operation: async (tx, requestId) => {
         const root = await this.activeRoot(tx, sessionId, version);
         if (root.checkoutTimeOriginal) {
-          const quote = await tx.sessionQuote.findFirstOrThrow({
+          let quote = await tx.sessionQuote.findFirst({
             where: {
               billingRootSessionId: root.id,
               quoteType: QuoteType.CHECKOUT,
@@ -59,6 +59,18 @@ export class BillingService {
             },
             orderBy: { calculatedAt: 'desc' },
           });
+          if (!quote) {
+            if (!root.checkoutTime) throw new ConflictException({ code: 'CHECKOUT_NOT_STARTED' });
+            await this.calculate(tx, root.id, QuoteType.CHECKOUT, root.checkoutTime);
+            quote = await tx.sessionQuote.findFirstOrThrow({
+              where: {
+                billingRootSessionId: root.id,
+                quoteType: QuoteType.CHECKOUT,
+                isCurrent: true,
+              },
+              orderBy: { calculatedAt: 'desc' },
+            });
+          }
           return {
             session: sessionSummary(root),
             paymentMethod: root.selectedPaymentMethod,

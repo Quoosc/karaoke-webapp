@@ -15,12 +15,12 @@ export class EventsService {
   }
 
   async updateCursor(userId: string, sequence: bigint) {
-    const current = await this.prisma.userEventCursor.findUnique({ where: { userId } });
-    if (current && sequence <= current.lastSeenOutboxSequence) return;
-    await this.prisma.userEventCursor.upsert({
-      where: { userId },
-      create: { userId, lastSeenOutboxSequence: sequence },
-      update: { lastSeenOutboxSequence: sequence },
-    });
+    await this.prisma.$executeRaw`
+      INSERT INTO user_event_cursors (user_id, last_seen_outbox_sequence, updated_at)
+      VALUES (${userId}::uuid, ${sequence}::bigint, now())
+      ON CONFLICT (user_id) DO UPDATE
+      SET last_seen_outbox_sequence = EXCLUDED.last_seen_outbox_sequence, updated_at = now()
+      WHERE user_event_cursors.last_seen_outbox_sequence < EXCLUDED.last_seen_outbox_sequence
+    `;
   }
 }

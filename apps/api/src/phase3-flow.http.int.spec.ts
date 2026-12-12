@@ -496,7 +496,8 @@ describeDatabase('Phase 3 internal API PostgreSQL flow', () => {
       headers: { 'idempotency-key': randomUUID(), 'if-match': String(sessionVersion) },
       payload: { productId, productUnitId, quantity: '1' },
     });
-    expectProblem(postCheckoutItem, 409, 'CHECKOUT_ALREADY_STARTED');
+    expect(postCheckoutItem.statusCode).toBe(200);
+    sessionVersion = postCheckoutItem.json<{ root: { version: number } }>().root.version;
 
     const adjusted = await request(cashier, {
       method: 'POST',
