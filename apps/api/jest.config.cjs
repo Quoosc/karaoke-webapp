@@ -9,6 +9,8 @@ module.exports = {
   rootDir: '.',
   testEnvironment: 'node',
   testRegex: '.*\\.spec\\.ts$',
+  // Jest executes the API in CommonJS. Fastify's middleware loads path-to-regexp 9 as ESM.
+  transformIgnorePatterns: ['/node_modules/(?!\\.pnpm/|path-to-regexp/)'],
   transform: {
     '^.+\\.(t|j)s$': [
       '@swc/jest',

@@ -11,11 +11,11 @@
   },
   "dependencies": {
     "@karaoke/ui": "workspace:*",
-    "next": "16.3.0",
+    "next": "16.5.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-hook-form": "7.85.0",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@karaoke/config": "workspace:*",
