@@ -1,4 +1,12 @@
-import type { ButtonHTMLAttributes, DialogHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  type ButtonHTMLAttributes,
+  type DialogHTMLAttributes,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react';
 
 export function Button({ className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button className={`button ${className}`} {...props} />;
@@ -104,29 +112,97 @@ export function Modal({
   children,
   footer,
   onClose,
+  busy = false,
   ...props
 }: DialogHTMLAttributes<HTMLDialogElement> & {
   title: string;
   description?: string;
   footer?: ReactNode;
   onClose: () => void;
+  busy?: boolean;
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef(onClose);
+  const busyRef = useRef(busy);
+  const titleId = useId();
+  const descriptionId = useId();
+
+  useEffect(() => {
+    closeRef.current = onClose;
+    busyRef.current = busy;
+  }, [busy, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const focusable = dialog?.querySelector<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+    );
+    focusable?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!busyRef.current) closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialog) return;
+      const focusableElements = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+        ),
+      ];
+      if (!focusableElements.length) return;
+      const first = focusableElements[0];
+      const last = focusableElements.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      previouslyFocused?.focus();
+    };
+  }, [open]);
+
   if (!open) return null;
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
       <dialog
         {...props}
+        ref={dialogRef}
         open
         className="modal"
         onMouseDown={(event) => event.stopPropagation()}
-        aria-labelledby="modal-title"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
+        aria-busy={busy}
       >
         <div className="modal-header">
           <div>
-            <h2 id="modal-title">{title}</h2>
-            {description ? <p>{description}</p> : null}
+            <h2 id={titleId}>{title}</h2>
+            {description ? <p id={descriptionId}>{description}</p> : null}
           </div>
-          <button className="icon-button" onClick={onClose} aria-label="Đóng">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Đóng"
+            disabled={busy}
+          >
             ×
           </button>
         </div>

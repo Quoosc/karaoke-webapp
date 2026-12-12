@@ -6,35 +6,77 @@ import {
   RouterProvider,
   useLocation,
 } from 'react-router-dom';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 
 import { AuthProvider } from './auth/auth-context';
 import { canAccessRole, landingPath } from './auth/route-policy';
 import { useAuth } from './auth/use-auth';
 import { AppShell, NotFoundPage } from './components/app-shell';
 import { LoadingState } from './components/ui';
-import { CheckoutPage, RoomMapPage, SessionPage } from './pages/cashier-operations';
-import { LoginPage } from './pages/login-page';
-import { OpenShiftPage } from './pages/open-shift-page';
-import {
-  OwnerAuditPage,
-  OwnerCatalogPage,
-  OwnerDashboardPage,
-  OwnerFeaturesPage,
-  OwnerInventoryPage,
-  OwnerReportsPage,
-  OwnerRoomsPage,
-  OwnerShiftsPage,
-  OwnerStaffPage,
-  OwnerSurchargesPage,
-} from './pages/owner-pages';
-import {
-  AccountPage,
-  CurrentShiftPage,
-  InvoiceDetailPage,
-  InvoicesPage,
-  InventoryPage,
-} from './pages/shared-pages';
+
+const LoginPage = lazy(() =>
+  import('./pages/login-page').then((module) => ({ default: module.LoginPage })),
+);
+const OpenShiftPage = lazy(() =>
+  import('./pages/open-shift-page').then((module) => ({ default: module.OpenShiftPage })),
+);
+const RoomMapPage = lazy(() =>
+  import('./pages/cashier-operations').then((module) => ({ default: module.RoomMapPage })),
+);
+const SessionPage = lazy(() =>
+  import('./pages/cashier-operations').then((module) => ({ default: module.SessionPage })),
+);
+const CheckoutPage = lazy(() =>
+  import('./pages/cashier-operations').then((module) => ({ default: module.CheckoutPage })),
+);
+const OwnerShiftDetailPage = lazy(() =>
+  import('./pages/owner-shift-detail-page').then((module) => ({
+    default: module.OwnerShiftDetailPage,
+  })),
+);
+const ownerPages = () => import('./pages/owner-pages');
+const OwnerAuditPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerAuditPage })),
+);
+const OwnerCatalogPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerCatalogPage })),
+);
+const OwnerDashboardPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerDashboardPage })),
+);
+const OwnerFeaturesPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerFeaturesPage })),
+);
+const OwnerInventoryPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerInventoryPage })),
+);
+const OwnerReportsPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerReportsPage })),
+);
+const OwnerRoomsPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerRoomsPage })),
+);
+const OwnerShiftsPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerShiftsPage })),
+);
+const OwnerStaffPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerStaffPage })),
+);
+const OwnerSurchargesPage = lazy(() =>
+  ownerPages().then((module) => ({ default: module.OwnerSurchargesPage })),
+);
+const sharedPages = () => import('./pages/shared-pages');
+const AccountPage = lazy(() => sharedPages().then((module) => ({ default: module.AccountPage })));
+const CurrentShiftPage = lazy(() =>
+  sharedPages().then((module) => ({ default: module.CurrentShiftPage })),
+);
+const InvoiceDetailPage = lazy(() =>
+  sharedPages().then((module) => ({ default: module.InvoiceDetailPage })),
+);
+const InvoicesPage = lazy(() => sharedPages().then((module) => ({ default: module.InvoicesPage })));
+const InventoryPage = lazy(() =>
+  sharedPages().then((module) => ({ default: module.InventoryPage })),
+);
 
 function createQueryClient() {
   return new QueryClient({
@@ -90,11 +132,19 @@ function createRouter() {
                 { path: '/rooms', element: <RoomMapPage /> },
                 { path: '/sessions/:sessionId', element: <SessionPage /> },
                 { path: '/sessions/:sessionId/checkout', element: <CheckoutPage /> },
-                { path: '/shift', element: <CurrentShiftPage /> },
                 { path: '/invoices', element: <InvoicesPage /> },
                 { path: '/invoices/:invoiceId', element: <InvoiceDetailPage /> },
                 { path: '/inventory', element: <InventoryPage /> },
               ],
+            },
+          ],
+        },
+        {
+          element: <Authenticated role="CASHIER" />,
+          children: [
+            {
+              element: <AppShell />,
+              children: [{ path: '/shift', element: <CurrentShiftPage /> }],
             },
           ],
         },
@@ -108,6 +158,7 @@ function createRouter() {
                 { path: '/owner/operations', element: <RoomMapPage readOnly /> },
                 { path: '/owner/sessions/:sessionId', element: <SessionPage readOnly /> },
                 { path: '/owner/shifts', element: <OwnerShiftsPage /> },
+                { path: '/owner/shifts/:shiftId', element: <OwnerShiftDetailPage /> },
                 { path: '/owner/invoices', element: <InvoicesPage owner /> },
                 { path: '/owner/invoices/:invoiceId', element: <InvoiceDetailPage owner /> },
                 { path: '/owner/staff', element: <OwnerStaffPage /> },
@@ -147,7 +198,9 @@ export function App() {
   const [router] = useState(createRouter);
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <Suspense fallback={<LoadingState label="Đang tải màn hình…" />}>
+        <RouterProvider router={router} />
+      </Suspense>
     </QueryClientProvider>
   );
 }

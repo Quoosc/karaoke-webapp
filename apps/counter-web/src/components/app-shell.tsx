@@ -1,9 +1,12 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 
 import { useAuth } from '../auth/use-auth';
 import { useLiveEvents } from '../events/use-live-events';
-import { problemMessage } from '../lib/api';
-import { Button } from './ui';
+import { api, problemMessage, requireData } from '../lib/api';
+import { formatDateTime } from '../lib/format';
+import { Button, Modal } from './ui';
 
 const cashierNavigation = [
   ['/rooms', '▦', 'Sơ đồ phòng'],
@@ -22,10 +25,10 @@ const ownerNavigation = [
   ['/owner/rooms', '▱', 'Phòng hát'],
   ['/owner/catalog', '◫', 'Danh mục'],
   ['/owner/inventory', '□', 'Tồn kho'],
-  ['/owner/surcharges', '%', 'Phụ thu'],
-  ['/owner/features', '⚙', 'Tính năng'],
+  ['/owner/surcharges', '%', 'Phụ thu ngày đặc biệt'],
+  ['/owner/features', '⚙', 'Tính năng hệ thống'],
   ['/owner/reports', '⌁', 'Báo cáo'],
-  ['/owner/audit', '≡', 'Nhật ký'],
+  ['/owner/audit', '≡', 'Nhật ký hoạt động'],
   ['/account', '○', 'Tài khoản'],
 ] as const;
 
@@ -33,9 +36,15 @@ export function AppShell() {
   const auth = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const connection = useLiveEvents(Boolean(auth.session));
+  const connection = useLiveEvents(auth.session?.user.id);
   const isOwner = auth.session?.user.role === 'OWNER';
   const navigation = isOwner ? ownerNavigation : cashierNavigation;
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const bootstrap = useQuery({
+    queryKey: ['operations', 'shell'],
+    queryFn: async () => requireData(await api.GET('/operations/bootstrap')),
+    staleTime: 30_000,
+  });
 
   const logout = async () => {
     try {
@@ -80,7 +89,14 @@ export function AppShell() {
             <strong>{auth.session?.user.displayName}</strong>
             <small>{isOwner ? 'Owner' : 'Thu ngân'}</small>
           </span>
-          <button className="icon-button sidebar-logout" onClick={logout} aria-label="Đăng xuất">
+          <button
+            className="icon-button sidebar-logout"
+            onClick={() => {
+              if (!isOwner && auth.session?.currentShift) setLogoutOpen(true);
+              else void logout();
+            }}
+            aria-label="Đăng xuất"
+          >
             ↪
           </button>
         </div>
@@ -89,21 +105,54 @@ export function AppShell() {
         <header className="topbar">
           <div>
             <span className="topbar-kicker">Karaoke Nam Phong</span>
-            <strong>{isOwner ? 'Trung tâm quản trị' : 'Quầy vận hành'}</strong>
+            <strong>
+              {isOwner ? 'Trung tâm quản trị' : 'Quầy vận hành'} ·{' '}
+              {bootstrap.data
+                ? formatDateTime(bootstrap.data.serverTime)
+                : 'đang đồng bộ giờ máy chủ'}
+            </strong>
           </div>
           <div className={`connection connection-${connection}`}>
             <span />
             {connection === 'connected'
               ? 'Trực tuyến'
-              : connection === 'reconnecting'
-                ? 'Đang kết nối lại'
-                : 'Ngoại tuyến'}
+              : connection === 'resynchronized'
+                ? 'Đã đồng bộ lại'
+                : connection === 'synchronizing'
+                  ? 'Đang đồng bộ'
+                  : connection === 'reconnecting'
+                    ? 'Đang kết nối lại'
+                    : 'Ngoại tuyến'}
           </div>
         </header>
         <main className="page" key={location.pathname}>
           <Outlet />
         </main>
       </div>
+      <Modal
+        open={logoutOpen}
+        title="Ca làm việc vẫn đang mở"
+        description="Backend không cho Thu ngân đăng xuất khi ca OPEN. Hãy xử lý blocker và đóng ca trước."
+        onClose={() => setLogoutOpen(false)}
+        footer={
+          <>
+            <Button className="button-secondary" onClick={() => setLogoutOpen(false)}>
+              Tiếp tục làm việc
+            </Button>
+            <Button
+              className="button-primary"
+              onClick={() => {
+                setLogoutOpen(false);
+                navigate('/shift');
+              }}
+            >
+              Đi tới đóng ca
+            </Button>
+          </>
+        }
+      >
+        <p>Phiên đăng nhập chỉ có thể kết thúc sau khi ca đã đóng thành công.</p>
+      </Modal>
     </div>
   );
 }

@@ -15,8 +15,15 @@ import {
   PageHeader,
   StatusChip,
 } from '../components/ui';
+import { useCommandIntent } from '../hooks/use-command-intent';
 import { api, commandHeaders, problemMessage, requireData, requireOk } from '../lib/api';
-import { formatDateTime, formatMoney, roomStateLabel } from '../lib/format';
+import {
+  formatDateTime,
+  formatMoney,
+  inventoryLocationLabel,
+  inventoryMovementLabel,
+  roomStateLabel,
+} from '../lib/format';
 
 export function OwnerDashboardPage() {
   const navigate = useNavigate();
@@ -28,14 +35,48 @@ export function OwnerDashboardPage() {
     queryKey: ['reports', 'revenue', 'dashboard'],
     queryFn: async () => requireData(await api.GET('/reports/revenue')),
   });
-  if (bootstrap.isPending || revenue.isPending)
+  const balances = useQuery({
+    queryKey: ['inventory', 'balances', 'dashboard'],
+    queryFn: async () => requireData(await api.GET('/inventory/balances')),
+  });
+  const users = useQuery({
+    queryKey: ['users', 'dashboard'],
+    queryFn: async () => requireData(await api.GET('/users')),
+  });
+  const audit = useQuery({
+    queryKey: ['audit', 'dashboard'],
+    queryFn: async () =>
+      requireData(await api.GET('/audit-logs', { params: { query: { limit: 5 } } })),
+  });
+  if (
+    bootstrap.isPending ||
+    revenue.isPending ||
+    balances.isPending ||
+    users.isPending ||
+    audit.isPending
+  )
     return <LoadingState label="Đang tổng hợp vận hành…" />;
-  if (bootstrap.error || revenue.error)
-    return <ErrorState message={problemMessage(bootstrap.error || revenue.error)} />;
+  if (bootstrap.error || revenue.error || balances.error || users.error || audit.error)
+    return (
+      <ErrorState
+        message={problemMessage(
+          bootstrap.error || revenue.error || balances.error || users.error || audit.error,
+        )}
+      />
+    );
   const roomCounts = bootstrap.data.rooms.reduce<Record<string, number>>((counts, card) => {
     counts[card.room.state] = (counts[card.room.state] ?? 0) + 1;
     return counts;
   }, {});
+  const awaitingPayment = bootstrap.data.rooms.filter(
+    (card) => card.activeSession?.checkoutTimeOriginal,
+  ).length;
+  const zeroStock = (balances.data.data ?? []).filter(
+    (row) => BigInt(row.mainStockBaseUnits) + BigInt(row.looseStockBaseUnits) === 0n,
+  ).length;
+  const unavailableCashiers = (users.data.data ?? []).filter(
+    (user) => user.role === 'CASHIER' && (!user.active || Boolean(user.lockedAt)),
+  ).length;
   return (
     <>
       <PageHeader
@@ -103,16 +144,63 @@ export function OwnerDashboardPage() {
             Xem lịch sử ca
           </Button>
         </Card>
+        <Card className="detail-card">
+          <p className="eyebrow">Cảnh báo có căn cứ</p>
+          <div className="split-metrics">
+            <div>
+              <span>Chờ thanh toán</span>
+              <strong>{awaitingPayment}</strong>
+            </div>
+            <div>
+              <span>Hết tồn khả dụng</span>
+              <strong>{zeroStock}</strong>
+            </div>
+            <div>
+              <span>Thu ngân khóa/tắt</span>
+              <strong>{unavailableCashiers}</strong>
+            </div>
+          </div>
+        </Card>
+        <Card className="detail-card">
+          <p className="eyebrow">Hoạt động gần đây</p>
+          <div className="compact-list">
+            {(audit.data.data ?? []).map((entry) => (
+              <div key={entry.id}>
+                <strong>{entry.action}</strong>
+                <small>{formatDateTime(entry.occurredAt)}</small>
+              </div>
+            ))}
+          </div>
+          <Button className="button-secondary" onClick={() => navigate('/owner/audit')}>
+            Mở nhật ký
+          </Button>
+        </Card>
       </div>
     </>
   );
 }
 
 export function OwnerShiftsPage() {
+  const navigate = useNavigate();
+  const [fromBusinessDate, setFromBusinessDate] = useState('');
+  const [toBusinessDate, setToBusinessDate] = useState('');
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const cursor = cursors.at(-1);
   const query = useQuery({
-    queryKey: ['shifts', 'history'],
+    queryKey: ['shifts', 'history', fromBusinessDate, toBusinessDate, cursor],
     queryFn: async () =>
-      requireData(await api.GET('/shifts', { params: { query: { limit: 100 } } })),
+      requireData(
+        await api.GET('/shifts', {
+          params: {
+            query: {
+              ...(fromBusinessDate ? { fromBusinessDate } : {}),
+              ...(toBusinessDate ? { toBusinessDate } : {}),
+              ...(cursor ? { cursor } : {}),
+              limit: 30,
+            },
+          },
+        }),
+      ),
   });
   if (query.isPending) return <LoadingState />;
   if (query.error) return <ErrorState message={problemMessage(query.error)} />;
@@ -123,6 +211,29 @@ export function OwnerShiftsPage() {
         title="Ca làm việc"
         description="Owner chỉ giám sát; thao tác mở/đóng ca thuộc CASHIER."
       />
+      <div className="toolbar-row">
+        <input
+          className="input"
+          type="date"
+          value={fromBusinessDate}
+          onChange={(event) => {
+            setFromBusinessDate(event.target.value);
+            setCursors([undefined]);
+          }}
+          aria-label="Ca từ ngày kinh doanh"
+        />
+        <input
+          className="input"
+          type="date"
+          min={fromBusinessDate || undefined}
+          value={toBusinessDate}
+          onChange={(event) => {
+            setToBusinessDate(event.target.value);
+            setCursors([undefined]);
+          }}
+          aria-label="Ca đến ngày kinh doanh"
+        />
+      </div>
       <Card className="table-card">
         <div className="data-table-wrap">
           <table className="data-table">
@@ -133,6 +244,7 @@ export function OwnerShiftsPage() {
                 <th>Mở lúc</th>
                 <th>Trạng thái</th>
                 <th>Tiền đầu ca</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -149,18 +261,45 @@ export function OwnerShiftsPage() {
                   <td>
                     <Money value={shift.openingCashVnd} />
                   </td>
+                  <td>
+                    <Button
+                      className="button-ghost button-small"
+                      onClick={() => navigate(`/owner/shifts/${shift.id}`)}
+                    >
+                      Chi tiết
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </Card>
+      <div className="page-actions">
+        <Button
+          className="button-secondary"
+          disabled={cursors.length === 1 || query.isFetching}
+          onClick={() => setCursors((current) => current.slice(0, -1))}
+        >
+          Trang trước
+        </Button>
+        <Button
+          className="button-secondary"
+          disabled={!query.data.page.nextCursor || query.isFetching}
+          onClick={() =>
+            setCursors((current) => [...current, query.data.page.nextCursor ?? undefined])
+          }
+        >
+          Trang sau
+        </Button>
+      </div>
     </>
   );
 }
 
 export function OwnerStaffPage() {
   const queryClient = useQueryClient();
+  const commands = useCommandIntent();
   const [open, setOpen] = useState(false);
   const [resetUser, setResetUser] = useState<components['schemas']['UserAccount'] | null>(null);
   const [resetPassword, setResetPassword] = useState('');
@@ -173,11 +312,13 @@ export function OwnerStaffPage() {
   const create = async () => {
     setNotice('');
     try {
-      requireData(
-        await api.POST('/users/cashiers', {
-          params: { header: commandHeaders({ idempotent: true }) },
-          body: form,
-        }),
+      await commands.execute('create-cashier', async (idempotencyKey) =>
+        requireData(
+          await api.POST('/users/cashiers', {
+            params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+            body: form,
+          }),
+        ),
       );
       setOpen(false);
       setForm({ username: '', displayName: '', password: '' });
@@ -188,14 +329,20 @@ export function OwnerStaffPage() {
   };
   const toggle = async (user: components['schemas']['UserAccount']) => {
     try {
-      requireData(
-        await api.PATCH('/users/{userId}', {
-          params: {
-            path: { userId: user.id },
-            header: commandHeaders({ idempotent: true, version: user.version }),
-          },
-          body: { active: !user.active },
-        }),
+      await commands.execute(`toggle-user:${user.id}:${!user.active}`, async (idempotencyKey) =>
+        requireData(
+          await api.PATCH('/users/{userId}', {
+            params: {
+              path: { userId: user.id },
+              header: commandHeaders({
+                idempotent: true,
+                idempotencyKey,
+                version: user.version,
+              }),
+            },
+            body: { active: !user.active },
+          }),
+        ),
       );
       void queryClient.invalidateQueries({ queryKey: ['users'] });
     } catch (error) {
@@ -205,14 +352,16 @@ export function OwnerStaffPage() {
   const reset = async () => {
     if (!resetUser) return;
     try {
-      requireOk(
-        await api.POST('/users/{userId}/reset-password', {
-          params: {
-            path: { userId: resetUser.id },
-            header: commandHeaders({ idempotent: true }),
-          },
-          body: { newPassword: resetPassword },
-        }),
+      await commands.execute(`reset-password:${resetUser.id}`, async (idempotencyKey) =>
+        requireOk(
+          await api.POST('/users/{userId}/reset-password', {
+            params: {
+              path: { userId: resetUser.id },
+              header: commandHeaders({ idempotent: true, idempotencyKey }),
+            },
+            body: { newPassword: resetPassword },
+          }),
+        ),
       );
       setResetUser(null);
       setResetPassword('');
@@ -258,8 +407,10 @@ export function OwnerStaffPage() {
                   <td>@{user.username}</td>
                   <td>{formatDateTime(user.lastLoginAt)}</td>
                   <td>
-                    <StatusChip state={user.active ? 'active' : 'disabled'}>
-                      {user.active ? 'Đang hoạt động' : 'Đã tắt'}
+                    <StatusChip
+                      state={user.lockedAt ? 'warning' : user.active ? 'active' : 'disabled'}
+                    >
+                      {user.lockedAt ? 'Đã khóa' : user.active ? 'Đang hoạt động' : 'Đã tắt'}
                     </StatusChip>
                   </td>
                   <td>
@@ -267,6 +418,7 @@ export function OwnerStaffPage() {
                       <Button
                         className="button-ghost button-small"
                         onClick={() => setResetUser(user)}
+                        disabled={commands.isPending}
                       >
                         Đặt lại mật khẩu
                       </Button>
@@ -277,6 +429,7 @@ export function OwnerStaffPage() {
                             : 'button-secondary button-small'
                         }
                         onClick={() => void toggle(user)}
+                        disabled={commands.isPending}
                       >
                         {user.active ? 'Tắt tài khoản' : 'Kích hoạt'}
                       </Button>
@@ -292,13 +445,18 @@ export function OwnerStaffPage() {
         open={open}
         title="Tạo tài khoản Thu ngân"
         onClose={() => setOpen(false)}
+        busy={commands.isPending}
         footer={
           <>
             <Button className="button-secondary" onClick={() => setOpen(false)}>
               Hủy
             </Button>
-            <Button className="button-primary" onClick={() => void create()}>
-              Tạo tài khoản
+            <Button
+              className="button-primary"
+              onClick={() => void create()}
+              disabled={commands.isPending}
+            >
+              {commands.isPending ? 'Đang tạo…' : 'Tạo tài khoản'}
             </Button>
           </>
         }
@@ -332,6 +490,7 @@ export function OwnerStaffPage() {
         title={`Đặt lại mật khẩu — ${resetUser?.displayName ?? ''}`}
         description="Thao tác sẽ thu hồi toàn bộ phiên đăng nhập hiện có của tài khoản."
         onClose={() => setResetUser(null)}
+        busy={commands.isPending}
         footer={
           <>
             <Button className="button-secondary" onClick={() => setResetUser(null)}>
@@ -340,7 +499,7 @@ export function OwnerStaffPage() {
             <Button
               className="button-danger"
               onClick={() => void reset()}
-              disabled={resetPassword.length < 12}
+              disabled={resetPassword.length < 12 || commands.isPending}
             >
               Xác nhận đặt lại
             </Button>
@@ -362,6 +521,7 @@ export function OwnerStaffPage() {
 
 export function OwnerRoomsPage() {
   const queryClient = useQueryClient();
+  const commands = useCommandIntent();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<components['schemas']['Room'] | null>(null);
   const [defaultProductId, setDefaultProductId] = useState('');
@@ -384,23 +544,31 @@ export function OwnerRoomsPage() {
   });
   const save = async () => {
     try {
-      if (editing)
-        requireData(
-          await api.PATCH('/rooms/{roomId}', {
-            params: {
-              path: { roomId: editing.id },
-              header: commandHeaders({ idempotent: true, version: editing.version }),
-            },
-            body: form,
-          }),
-        );
-      else
-        requireData(
-          await api.POST('/rooms', {
-            params: { header: commandHeaders({ idempotent: true }) },
-            body: form,
-          }),
-        );
+      await commands.execute(
+        editing ? `save-room:${editing.id}` : 'create-room',
+        async (idempotencyKey) => {
+          if (editing)
+            return requireData(
+              await api.PATCH('/rooms/{roomId}', {
+                params: {
+                  path: { roomId: editing.id },
+                  header: commandHeaders({
+                    idempotent: true,
+                    idempotencyKey,
+                    version: editing.version,
+                  }),
+                },
+                body: form,
+              }),
+            );
+          return requireData(
+            await api.POST('/rooms', {
+              params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+              body: form,
+            }),
+          );
+        },
+      );
       setOpen(false);
       setEditing(null);
       void queryClient.invalidateQueries({ queryKey: ['rooms'] });
@@ -410,21 +578,27 @@ export function OwnerRoomsPage() {
   };
   const toggle = async (room: components['schemas']['Room']) => {
     try {
-      requireData(
-        await api.PATCH('/rooms/{roomId}', {
-          params: {
-            path: { roomId: room.id },
-            header: commandHeaders({ idempotent: true, version: room.version }),
-          },
-          body: {
-            name: room.name,
-            roomType: room.roomType,
-            hourlyRateVnd: room.hourlyRateVnd,
-            active: !room.active,
-            ...(room.note !== undefined ? { note: room.note } : {}),
-            defaults: room.defaults,
-          },
-        }),
+      await commands.execute(`toggle-room:${room.id}:${!room.active}`, async (idempotencyKey) =>
+        requireData(
+          await api.PATCH('/rooms/{roomId}', {
+            params: {
+              path: { roomId: room.id },
+              header: commandHeaders({
+                idempotent: true,
+                idempotencyKey,
+                version: room.version,
+              }),
+            },
+            body: {
+              name: room.name,
+              roomType: room.roomType,
+              hourlyRateVnd: room.hourlyRateVnd,
+              active: !room.active,
+              ...(room.note !== undefined ? { note: room.note } : {}),
+              defaults: room.defaults,
+            },
+          }),
+        ),
       );
       void queryClient.invalidateQueries({ queryKey: ['rooms'] });
     } catch (error) {
@@ -433,17 +607,23 @@ export function OwnerRoomsPage() {
   };
   const maintenance = async (room: components['schemas']['Room']) => {
     try {
-      requireData(
-        await api.POST('/rooms/{roomId}/maintenance', {
-          params: {
-            path: { roomId: room.id },
-            header: commandHeaders({ idempotent: true, version: room.version }),
-          },
-          body: {
-            enabled: room.state !== 'MAINTENANCE',
-            note: room.state === 'MAINTENANCE' ? null : 'Bảo trì theo yêu cầu Owner',
-          },
-        }),
+      await commands.execute(`maintenance:${room.id}:${room.state}`, async (idempotencyKey) =>
+        requireData(
+          await api.POST('/rooms/{roomId}/maintenance', {
+            params: {
+              path: { roomId: room.id },
+              header: commandHeaders({
+                idempotent: true,
+                idempotencyKey,
+                version: room.version,
+              }),
+            },
+            body: {
+              enabled: room.state !== 'MAINTENANCE',
+              note: room.state === 'MAINTENANCE' ? null : 'Bảo trì theo yêu cầu Owner',
+            },
+          }),
+        ),
       );
       void queryClient.invalidateQueries({ queryKey: ['rooms'] });
     } catch (error) {
@@ -514,6 +694,7 @@ export function OwnerRoomsPage() {
               <Button
                 className="button-secondary button-small"
                 onClick={() => void maintenance(room)}
+                disabled={commands.isPending}
               >
                 {room.state === 'MAINTENANCE' ? 'Kết thúc bảo trì' : 'Bảo trì'}
               </Button>
@@ -522,6 +703,7 @@ export function OwnerRoomsPage() {
                   room.active ? 'button-danger button-small' : 'button-secondary button-small'
                 }
                 onClick={() => void toggle(room)}
+                disabled={commands.isPending}
               >
                 {room.active ? 'Soft-disable' : 'Kích hoạt'}
               </Button>
@@ -534,13 +716,18 @@ export function OwnerRoomsPage() {
         title={editing ? `Chỉnh sửa ${editing.name}` : 'Thêm phòng hát'}
         description="Giá và hàng mặc định chỉ áp dụng cho phiên mở sau khi cấu hình được lưu."
         onClose={() => setOpen(false)}
+        busy={commands.isPending}
         footer={
           <>
             <Button className="button-secondary" onClick={() => setOpen(false)}>
               Hủy
             </Button>
-            <Button className="button-primary" onClick={() => void save()}>
-              {editing ? 'Lưu thay đổi' : 'Tạo phòng'}
+            <Button
+              className="button-primary"
+              onClick={() => void save()}
+              disabled={commands.isPending}
+            >
+              {commands.isPending ? 'Đang lưu…' : editing ? 'Lưu thay đổi' : 'Tạo phòng'}
             </Button>
           </>
         }
@@ -636,6 +823,7 @@ export function OwnerRoomsPage() {
 
 export function OwnerCatalogPage() {
   const queryClient = useQueryClient();
+  const commands = useCommandIntent();
   const [tab, setTab] = useState<'products' | 'categories' | 'units'>('products');
   const [modal, setModal] = useState<'product' | 'category' | 'unit' | null>(null);
   const [notice, setNotice] = useState('');
@@ -670,24 +858,25 @@ export function OwnerCatalogPage() {
   const create = async () => {
     setNotice('');
     try {
-      if (modal === 'category')
-        requireData(
-          await api.POST('/categories', {
-            params: { header: commandHeaders({ idempotent: true }) },
-            body: { name: categoryName, active: true },
-          }),
-        );
-      if (modal === 'unit')
-        requireData(
-          await api.POST('/units', {
-            params: { header: commandHeaders({ idempotent: true }) },
-            body: { ...unit, active: true },
-          }),
-        );
-      if (modal === 'product')
-        requireData(
+      if (!modal) return;
+      await commands.execute(`create-${modal}`, async (idempotencyKey) => {
+        if (modal === 'category')
+          return requireData(
+            await api.POST('/categories', {
+              params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+              body: { name: categoryName, active: true },
+            }),
+          );
+        if (modal === 'unit')
+          return requireData(
+            await api.POST('/units', {
+              params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+              body: { ...unit, active: true },
+            }),
+          );
+        return requireData(
           await api.POST('/products', {
-            params: { header: commandHeaders({ idempotent: true }) },
+            params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
             body: {
               ...product,
               active: true,
@@ -704,6 +893,7 @@ export function OwnerCatalogPage() {
             },
           }),
         );
+      });
       setModal(null);
       invalidate();
     } catch (error) {
@@ -712,14 +902,16 @@ export function OwnerCatalogPage() {
   };
   const toggleCategory = async (row: components['schemas']['ProductCategory']) => {
     try {
-      requireData(
-        await api.PATCH('/categories/{categoryId}', {
-          params: {
-            path: { categoryId: row.id },
-            header: commandHeaders({ idempotent: true, version: row.version }),
-          },
-          body: { name: row.name, active: !row.active },
-        }),
+      await commands.execute(`toggle-category:${row.id}:${!row.active}`, async (idempotencyKey) =>
+        requireData(
+          await api.PATCH('/categories/{categoryId}', {
+            params: {
+              path: { categoryId: row.id },
+              header: commandHeaders({ idempotent: true, idempotencyKey, version: row.version }),
+            },
+            body: { name: row.name, active: !row.active },
+          }),
+        ),
       );
       invalidate();
     } catch (error) {
@@ -728,14 +920,16 @@ export function OwnerCatalogPage() {
   };
   const toggleUnit = async (row: components['schemas']['Unit']) => {
     try {
-      requireData(
-        await api.PATCH('/units/{unitId}', {
-          params: {
-            path: { unitId: row.id },
-            header: commandHeaders({ idempotent: true, version: row.version }),
-          },
-          body: { code: row.code, name: row.name, active: !row.active },
-        }),
+      await commands.execute(`toggle-unit:${row.id}:${!row.active}`, async (idempotencyKey) =>
+        requireData(
+          await api.PATCH('/units/{unitId}', {
+            params: {
+              path: { unitId: row.id },
+              header: commandHeaders({ idempotent: true, idempotencyKey, version: row.version }),
+            },
+            body: { code: row.code, name: row.name, active: !row.active },
+          }),
+        ),
       );
       invalidate();
     } catch (error) {
@@ -744,30 +938,32 @@ export function OwnerCatalogPage() {
   };
   const toggleProduct = async (row: components['schemas']['Product']) => {
     try {
-      requireData(
-        await api.PATCH('/products/{productId}', {
-          params: {
-            path: { productId: row.id },
-            header: commandHeaders({ idempotent: true, version: row.version }),
-          },
-          body: {
-            sku: row.sku,
-            name: row.name,
-            categoryId: row.categoryId,
-            baseUnitId: row.baseUnitId,
-            salePricePerBaseUnitVnd: row.salePricePerBaseUnitVnd,
-            stockPolicy: row.stockPolicy,
-            active: !row.active,
-            units: row.units.map((item) => ({
-              unitId: item.unitId,
-              factorToBase: item.factorToBase,
-              base: item.base,
-              canAllocateToRoom: item.canAllocateToRoom,
-              sealedPackage: item.sealedPackage,
-              active: item.active,
-            })),
-          },
-        }),
+      await commands.execute(`toggle-product:${row.id}:${!row.active}`, async (idempotencyKey) =>
+        requireData(
+          await api.PATCH('/products/{productId}', {
+            params: {
+              path: { productId: row.id },
+              header: commandHeaders({ idempotent: true, idempotencyKey, version: row.version }),
+            },
+            body: {
+              sku: row.sku,
+              name: row.name,
+              categoryId: row.categoryId,
+              baseUnitId: row.baseUnitId,
+              salePricePerBaseUnitVnd: row.salePricePerBaseUnitVnd,
+              stockPolicy: row.stockPolicy,
+              active: !row.active,
+              units: row.units.map((item) => ({
+                unitId: item.unitId,
+                factorToBase: item.factorToBase,
+                base: item.base,
+                canAllocateToRoom: item.canAllocateToRoom,
+                sealedPackage: item.sealedPackage,
+                active: item.active,
+              })),
+            },
+          }),
+        ),
       );
       invalidate();
     } catch (error) {
@@ -849,6 +1045,7 @@ export function OwnerCatalogPage() {
                         <Button
                           className="button-ghost button-small"
                           onClick={() => void toggleProduct(row)}
+                          disabled={commands.isPending}
                         >
                           {row.active ? 'Tắt' : 'Bật'}
                         </Button>
@@ -867,6 +1064,7 @@ export function OwnerCatalogPage() {
                           <Button
                             className="button-ghost button-small"
                             onClick={() => void toggleCategory(row)}
+                            disabled={commands.isPending}
                           >
                             {row.active ? 'Tắt' : 'Bật'}
                           </Button>
@@ -884,6 +1082,7 @@ export function OwnerCatalogPage() {
                           <Button
                             className="button-ghost button-small"
                             onClick={() => void toggleUnit(row)}
+                            disabled={commands.isPending}
                           >
                             {row.active ? 'Tắt' : 'Bật'}
                           </Button>
@@ -904,13 +1103,18 @@ export function OwnerCatalogPage() {
               : 'Thêm đơn vị'
         }
         onClose={() => setModal(null)}
+        busy={commands.isPending}
         footer={
           <>
             <Button className="button-secondary" onClick={() => setModal(null)}>
               Hủy
             </Button>
-            <Button className="button-primary" onClick={() => void create()}>
-              Lưu
+            <Button
+              className="button-primary"
+              onClick={() => void create()}
+              disabled={commands.isPending}
+            >
+              {commands.isPending ? 'Đang lưu…' : 'Lưu'}
             </Button>
           </>
         }
@@ -1025,8 +1229,11 @@ export function OwnerCatalogPage() {
 
 export function OwnerInventoryPage() {
   const queryClient = useQueryClient();
+  const commands = useCommandIntent();
   const [action, setAction] = useState<'purchase' | 'adjust' | null>(null);
   const [movementTypeFilter, setMovementTypeFilter] = useState('ALL');
+  const [movementCursors, setMovementCursors] = useState<(string | undefined)[]>([undefined]);
+  const movementCursor = movementCursors.at(-1);
   const [selectedMovement, setSelectedMovement] = useState<
     components['schemas']['InventoryMovement'] | null
   >(null);
@@ -1051,13 +1258,14 @@ export function OwnerInventoryPage() {
       requireData(await api.GET('/products', { params: { query: { active: true, limit: 100 } } })),
   });
   const movements = useQuery({
-    queryKey: ['inventory', 'movements', movementTypeFilter],
+    queryKey: ['inventory', 'movements', movementTypeFilter, movementCursor],
     queryFn: async () =>
       requireData(
         await api.GET('/inventory/movements', {
           params: {
             query: {
               limit: 20,
+              ...(movementCursor ? { cursor: movementCursor } : {}),
               ...(movementTypeFilter === 'ALL'
                 ? {}
                 : {
@@ -1069,26 +1277,31 @@ export function OwnerInventoryPage() {
         }),
       ),
   });
+  const users = useQuery({
+    queryKey: ['users', 'inventory-actors'],
+    queryFn: async () => requireData(await api.GET('/users')),
+  });
   const selected = products.data?.data.find((item) => item.id === form.productId);
   const submit = async () => {
     setNotice('');
     try {
-      if (action === 'purchase')
-        requireData(
-          await api.POST('/inventory/purchases', {
-            params: { header: commandHeaders({ idempotent: true }) },
-            body: {
-              productId: form.productId,
-              productUnitId: form.productUnitId,
-              quantity: form.quantity,
-              reason: form.reason,
-            },
-          }),
-        );
-      else
-        requireData(
+      if (!action) return;
+      await commands.execute(`inventory-${action}:${form.productId}`, async (idempotencyKey) => {
+        if (action === 'purchase')
+          return requireData(
+            await api.POST('/inventory/purchases', {
+              params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+              body: {
+                productId: form.productId,
+                productUnitId: form.productUnitId,
+                quantity: form.quantity,
+                reason: form.reason,
+              },
+            }),
+          );
+        return requireData(
           await api.POST('/inventory/adjustments', {
-            params: { header: commandHeaders({ idempotent: true }) },
+            params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
             body: {
               productId: form.productId,
               location: form.location,
@@ -1098,13 +1311,21 @@ export function OwnerInventoryPage() {
             },
           }),
         );
+      });
       setAction(null);
       void queryClient.invalidateQueries({ queryKey: ['inventory'] });
     } catch (error) {
       setNotice(problemMessage(error));
     }
   };
-  if (balances.isPending || products.isPending || movements.isPending) return <LoadingState />;
+  if (balances.isPending || products.isPending || movements.isPending || users.isPending)
+    return <LoadingState />;
+  if (balances.error || products.error || movements.error || users.error)
+    return (
+      <ErrorState
+        message={problemMessage(balances.error || products.error || movements.error || users.error)}
+      />
+    );
   return (
     <>
       <PageHeader
@@ -1138,7 +1359,10 @@ export function OwnerInventoryPage() {
           <select
             className="input compact-select"
             value={movementTypeFilter}
-            onChange={(event) => setMovementTypeFilter(event.target.value)}
+            onChange={(event) => {
+              setMovementTypeFilter(event.target.value);
+              setMovementCursors([undefined]);
+            }}
           >
             <option value="ALL">Tất cả</option>
             {[
@@ -1179,11 +1403,15 @@ export function OwnerInventoryPage() {
                   className="clickable-row"
                 >
                   <td>#{movement.movementNo}</td>
-                  <td>{movement.movementType}</td>
-                  <td>{movement.productId.slice(0, 8)}…</td>
+                  <td>{inventoryMovementLabel(movement.movementType)}</td>
+                  <td>
+                    {products.data?.data.find((product) => product.id === movement.productId)
+                      ?.name ?? 'Sản phẩm không còn hoạt động'}
+                  </td>
                   <td>{movement.quantityBaseUnits}</td>
                   <td>
-                    {movement.fromLocation || '—'} → {movement.toLocation || '—'}
+                    {inventoryLocationLabel(movement.fromLocation)} →{' '}
+                    {inventoryLocationLabel(movement.toLocation)}
                   </td>
                   <td>{formatDateTime(movement.occurredAt)}</td>
                   <td>
@@ -1202,6 +1430,27 @@ export function OwnerInventoryPage() {
           </table>
         </div>
       </Card>
+      <div className="page-actions">
+        <Button
+          className="button-secondary"
+          disabled={movementCursors.length === 1 || movements.isFetching}
+          onClick={() => setMovementCursors((current) => current.slice(0, -1))}
+        >
+          Trang trước
+        </Button>
+        <Button
+          className="button-secondary"
+          disabled={!movements.data?.page.nextCursor || movements.isFetching}
+          onClick={() =>
+            setMovementCursors((current) => [
+              ...current,
+              movements.data?.page.nextCursor ?? undefined,
+            ])
+          }
+        >
+          Trang sau
+        </Button>
+      </div>
       <Modal
         open={Boolean(selectedMovement)}
         title={selectedMovement ? `Movement #${selectedMovement.movementNo}` : 'Chi tiết movement'}
@@ -1217,15 +1466,22 @@ export function OwnerInventoryPage() {
           <dl className="detail-list">
             <div>
               <dt>Loại</dt>
-              <dd>{selectedMovement.movementType}</dd>
+              <dd>{inventoryMovementLabel(selectedMovement.movementType)}</dd>
             </div>
             <div>
               <dt>Product</dt>
-              <dd>{selectedMovement.productId}</dd>
+              <dd>
+                {products.data?.data.find((product) => product.id === selectedMovement.productId)
+                  ?.name ?? selectedMovement.productId}
+              </dd>
             </div>
             <div>
               <dt>Actor</dt>
-              <dd>{selectedMovement.actorUserId || 'SYSTEM'}</dd>
+              <dd>
+                {users.data?.data.find((user) => user.id === selectedMovement.actorUserId)
+                  ?.displayName ??
+                  (selectedMovement.actorUserId ? 'Tài khoản lịch sử' : 'Hệ thống')}
+              </dd>
             </div>
             <div>
               <dt>Request</dt>
@@ -1271,13 +1527,18 @@ export function OwnerInventoryPage() {
             : 'Số lượng mua là số nguyên dương theo đơn vị chọn.'
         }
         onClose={() => setAction(null)}
+        busy={commands.isPending}
         footer={
           <>
             <Button className="button-secondary" onClick={() => setAction(null)}>
               Hủy
             </Button>
-            <Button className="button-primary" onClick={() => void submit()}>
-              Xác nhận
+            <Button
+              className="button-primary"
+              onClick={() => void submit()}
+              disabled={commands.isPending || !form.productId || !form.reason.trim()}
+            >
+              {commands.isPending ? 'Đang ghi nhận…' : 'Xác nhận'}
             </Button>
           </>
         }
@@ -1375,6 +1636,7 @@ export function OwnerInventoryPage() {
 
 export function OwnerFeaturesPage() {
   const queryClient = useQueryClient();
+  const commands = useCommandIntent();
   const [notice, setNotice] = useState('');
   const query = useQuery({
     queryKey: ['settings', 'features'],
@@ -1382,14 +1644,16 @@ export function OwnerFeaturesPage() {
   });
   const toggle = async (flag: components['schemas']['FeatureFlag']) => {
     try {
-      requireData(
-        await api.PUT('/settings/feature-flags/{key}', {
-          params: {
-            path: { key: flag.key },
-            header: commandHeaders({ idempotent: true, version: flag.version }),
-          },
-          body: { enabled: !flag.enabled, config: flag.config },
-        }),
+      await commands.execute(`feature:${flag.key}:${!flag.enabled}`, async (idempotencyKey) =>
+        requireData(
+          await api.PUT('/settings/feature-flags/{key}', {
+            params: {
+              path: { key: flag.key },
+              header: commandHeaders({ idempotent: true, idempotencyKey, version: flag.version }),
+            },
+            body: { enabled: !flag.enabled, config: flag.config },
+          }),
+        ),
       );
       void queryClient.invalidateQueries({ queryKey: ['settings', 'features'] });
     } catch (error) {
@@ -1402,7 +1666,7 @@ export function OwnerFeaturesPage() {
     <>
       <PageHeader
         eyebrow="Cấu hình an toàn"
-        title="Feature flags"
+        title="Tính năng hệ thống"
         description="Năm cờ mặc định tắt; thay đổi có optimistic version."
       />
       {notice ? <div className="form-alert page-alert">{notice}</div> : null}
@@ -1416,6 +1680,7 @@ export function OwnerFeaturesPage() {
             <button
               className={`toggle ${flag.enabled ? 'on' : ''}`}
               onClick={() => void toggle(flag)}
+              disabled={commands.isPending}
               aria-label={`Đổi ${flag.key}`}
             >
               <span />
@@ -1429,6 +1694,7 @@ export function OwnerFeaturesPage() {
 
 export function OwnerSurchargesPage() {
   const queryClient = useQueryClient();
+  const commands = useCommandIntent();
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState({
@@ -1445,11 +1711,13 @@ export function OwnerSurchargesPage() {
   });
   const create = async () => {
     try {
-      requireData(
-        await api.POST('/settings/surcharge-rules', {
-          params: { header: commandHeaders({ idempotent: true }) },
-          body: form,
-        }),
+      await commands.execute('create-surcharge', async (idempotencyKey) =>
+        requireData(
+          await api.POST('/settings/surcharge-rules', {
+            params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+            body: form,
+          }),
+        ),
       );
       setOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['settings', 'surcharges'] });
@@ -1459,21 +1727,25 @@ export function OwnerSurchargesPage() {
   };
   const toggle = async (rule: components['schemas']['SurchargeRule']) => {
     try {
-      requireData(
-        await api.PATCH('/settings/surcharge-rules/{ruleId}', {
-          params: {
-            path: { ruleId: rule.id },
-            header: commandHeaders({ idempotent: true, version: rule.version }),
-          },
-          body: {
-            name: rule.name,
-            startDate: rule.startDate,
-            endDate: rule.endDate,
-            rateBps: rule.rateBps,
-            priority: rule.priority,
-            active: !rule.active,
-          },
-        }),
+      await commands.execute(
+        `toggle-surcharge:${rule.id}:${!rule.active}`,
+        async (idempotencyKey) =>
+          requireData(
+            await api.PATCH('/settings/surcharge-rules/{ruleId}', {
+              params: {
+                path: { ruleId: rule.id },
+                header: commandHeaders({ idempotent: true, idempotencyKey, version: rule.version }),
+              },
+              body: {
+                name: rule.name,
+                startDate: rule.startDate,
+                endDate: rule.endDate,
+                rateBps: rule.rateBps,
+                priority: rule.priority,
+                active: !rule.active,
+              },
+            }),
+          ),
       );
       void queryClient.invalidateQueries({ queryKey: ['settings', 'surcharges'] });
     } catch (error) {
@@ -1486,7 +1758,7 @@ export function OwnerSurchargesPage() {
     <>
       <PageHeader
         eyebrow="Pricing"
-        title="Quy tắc phụ thu"
+        title="Phụ thu ngày đặc biệt"
         description="Database ngăn các khoảng ngày active cùng priority bị chồng lấn."
         actions={
           <Button className="button-primary" onClick={() => setOpen(true)}>
@@ -1525,7 +1797,11 @@ export function OwnerSurchargesPage() {
                     </StatusChip>
                   </td>
                   <td>
-                    <Button className="button-ghost button-small" onClick={() => void toggle(rule)}>
+                    <Button
+                      className="button-ghost button-small"
+                      onClick={() => void toggle(rule)}
+                      disabled={commands.isPending}
+                    >
                       {rule.active ? 'Tắt' : 'Bật'}
                     </Button>
                   </td>
@@ -1539,13 +1815,18 @@ export function OwnerSurchargesPage() {
         open={open}
         title="Thêm quy tắc phụ thu"
         onClose={() => setOpen(false)}
+        busy={commands.isPending}
         footer={
           <>
             <Button className="button-secondary" onClick={() => setOpen(false)}>
               Hủy
             </Button>
-            <Button className="button-primary" onClick={() => void create()}>
-              Lưu
+            <Button
+              className="button-primary"
+              onClick={() => void create()}
+              disabled={commands.isPending}
+            >
+              {commands.isPending ? 'Đang lưu…' : 'Lưu'}
             </Button>
           </>
         }
@@ -1599,18 +1880,36 @@ export function OwnerSurchargesPage() {
 
 export function OwnerReportsPage() {
   const [method, setMethod] = useState<'ALL' | 'CASH' | 'BANK_TRANSFER'>('ALL');
+  const [fromBusinessDate, setFromBusinessDate] = useState('');
+  const [toBusinessDate, setToBusinessDate] = useState('');
   const revenue = useQuery({
-    queryKey: ['reports', 'revenue', method],
+    queryKey: ['reports', 'revenue', method, fromBusinessDate, toBusinessDate],
     queryFn: async () =>
       requireData(
         await api.GET('/reports/revenue', {
-          params: { query: { ...(method === 'ALL' ? {} : { paymentMethod: method }) } },
+          params: {
+            query: {
+              ...(method === 'ALL' ? {} : { paymentMethod: method }),
+              ...(fromBusinessDate ? { fromBusinessDate } : {}),
+              ...(toBusinessDate ? { toBusinessDate } : {}),
+            },
+          },
         }),
       ),
   });
   const inventory = useQuery({
-    queryKey: ['reports', 'inventory'],
-    queryFn: async () => requireData(await api.GET('/reports/inventory')),
+    queryKey: ['reports', 'inventory', fromBusinessDate, toBusinessDate],
+    queryFn: async () =>
+      requireData(
+        await api.GET('/reports/inventory', {
+          params: {
+            query: {
+              ...(fromBusinessDate ? { fromBusinessDate } : {}),
+              ...(toBusinessDate ? { toBusinessDate } : {}),
+            },
+          },
+        }),
+      ),
   });
   if (revenue.isPending || inventory.isPending) return <LoadingState />;
   if (revenue.error || inventory.error)
@@ -1633,6 +1932,23 @@ export function OwnerReportsPage() {
           </select>
         }
       />
+      <div className="toolbar-row">
+        <input
+          className="input"
+          type="date"
+          value={fromBusinessDate}
+          onChange={(event) => setFromBusinessDate(event.target.value)}
+          aria-label="Báo cáo từ ngày kinh doanh"
+        />
+        <input
+          className="input"
+          type="date"
+          min={fromBusinessDate || undefined}
+          value={toBusinessDate}
+          onChange={(event) => setToBusinessDate(event.target.value)}
+          aria-label="Báo cáo đến ngày kinh doanh"
+        />
+      </div>
       <div className="metric-grid">
         <Card>
           <span>Tổng doanh thu</span>
@@ -1691,32 +2007,102 @@ export function OwnerReportsPage() {
 
 export function OwnerAuditPage() {
   const [action, setAction] = useState('');
+  const [entityType, setEntityType] = useState('');
+  const [actorUserId, setActorUserId] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const cursor = cursors.at(-1);
+  const users = useQuery({
+    queryKey: ['users', 'audit-filter'],
+    queryFn: async () => requireData(await api.GET('/users')),
+  });
   const query = useQuery({
-    queryKey: ['audit', action],
+    queryKey: ['audit', action, entityType, actorUserId, fromDate, toDate, cursor],
     queryFn: async () =>
       requireData(
         await api.GET('/audit-logs', {
-          params: { query: { ...(action ? { action } : {}), limit: 100 } },
+          params: {
+            query: {
+              ...(action ? { action } : {}),
+              ...(entityType ? { entityType } : {}),
+              ...(actorUserId ? { actorUserId } : {}),
+              ...(fromDate ? { from: `${fromDate}T00:00:00.000Z` } : {}),
+              ...(toDate ? { to: `${toDate}T23:59:59.999Z` } : {}),
+              ...(cursor ? { cursor } : {}),
+              limit: 30,
+            },
+          },
         }),
       ),
   });
-  if (query.isPending) return <LoadingState />;
-  if (query.error) return <ErrorState message={problemMessage(query.error)} />;
+  if (query.isPending || users.isPending) return <LoadingState />;
+  if (query.error || users.error)
+    return <ErrorState message={problemMessage(query.error || users.error)} />;
   return (
     <>
       <PageHeader
         eyebrow="Append-only"
         title="Nhật ký hoạt động"
         description="Audit number và identity được giữ dưới dạng chuỗi chính xác."
-        actions={
-          <input
-            className="input search-input"
-            placeholder="Lọc action chính xác…"
-            value={action}
-            onChange={(e) => setAction(e.target.value)}
-          />
-        }
       />
+      <div className="toolbar-row">
+        <input
+          className="input search-input"
+          placeholder="Lọc action chính xác…"
+          value={action}
+          onChange={(event) => {
+            setAction(event.target.value);
+            setCursors([undefined]);
+          }}
+        />
+        <input
+          className="input"
+          placeholder="Loại entity…"
+          value={entityType}
+          onChange={(event) => {
+            setEntityType(event.target.value);
+            setCursors([undefined]);
+          }}
+        />
+        <select
+          className="input"
+          value={actorUserId}
+          onChange={(event) => {
+            setActorUserId(event.target.value);
+            setCursors([undefined]);
+          }}
+          aria-label="Lọc người thực hiện"
+        >
+          <option value="">Mọi người thực hiện</option>
+          {(users.data.data ?? []).map((user) => (
+            <option key={user.id} value={user.id}>
+              {user.displayName}
+            </option>
+          ))}
+        </select>
+        <input
+          className="input"
+          type="date"
+          value={fromDate}
+          onChange={(event) => {
+            setFromDate(event.target.value);
+            setCursors([undefined]);
+          }}
+          aria-label="Audit từ ngày"
+        />
+        <input
+          className="input"
+          type="date"
+          min={fromDate || undefined}
+          value={toDate}
+          onChange={(event) => {
+            setToDate(event.target.value);
+            setCursors([undefined]);
+          }}
+          aria-label="Audit đến ngày"
+        />
+      </div>
       <Card className="timeline-card">
         {(query.data.data ?? []).length ? (
           (query.data.data ?? []).map((log) => (
@@ -1737,6 +2123,24 @@ export function OwnerAuditPage() {
           <EmptyState title="Không có log phù hợp" />
         )}
       </Card>
+      <div className="page-actions">
+        <Button
+          className="button-secondary"
+          disabled={cursors.length === 1 || query.isFetching}
+          onClick={() => setCursors((current) => current.slice(0, -1))}
+        >
+          Trang trước
+        </Button>
+        <Button
+          className="button-secondary"
+          disabled={!query.data.page.nextCursor || query.isFetching}
+          onClick={() =>
+            setCursors((current) => [...current, query.data.page.nextCursor ?? undefined])
+          }
+        >
+          Trang sau
+        </Button>
+      </div>
     </>
   );
 }

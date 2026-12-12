@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 
 import { useAuth } from '../auth/use-auth';
@@ -17,17 +17,28 @@ type LoginInput = z.infer<typeof loginSchema>;
 
 export function LoginPage() {
   const auth = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
-  const [rememberUsername, setRememberUsername] = useState(true);
+  const rememberedUsername = (() => {
+    try {
+      return window.localStorage.getItem('karaoke.counter.rememberedUsername') ?? '';
+    } catch {
+      return '';
+    }
+  })();
+  const [rememberUsername, setRememberUsername] = useState(Boolean(rememberedUsername));
+  const [sessionNotice] = useState(() => {
+    try {
+      const notice = window.sessionStorage.getItem('karaoke:auth-notice') ?? '';
+      window.sessionStorage.removeItem('karaoke:auth-notice');
+      return notice;
+    } catch {
+      return '';
+    }
+  });
   const form = useForm<LoginInput>({
     defaultValues: {
-      username: (() => {
-        try {
-          return window.localStorage.getItem('karaoke.counter.rememberedUsername') ?? '';
-        } catch {
-          return '';
-        }
-      })(),
+      username: rememberedUsername,
       password: '',
     },
   });
@@ -47,6 +58,7 @@ export function LoginPage() {
       return;
     }
     try {
+      const session = await auth.login(parsed.data);
       try {
         if (rememberUsername)
           window.localStorage.setItem('karaoke.counter.rememberedUsername', parsed.data.username);
@@ -54,8 +66,15 @@ export function LoginPage() {
       } catch {
         // Storage can be unavailable in private or restricted browser contexts.
       }
-      const session = await auth.login(parsed.data);
-      navigate(landingPath(session), { replace: true });
+      const requestedPath = (location.state as { from?: unknown } | null)?.from;
+      navigate(
+        typeof requestedPath === 'string' &&
+          requestedPath.startsWith('/') &&
+          requestedPath !== '/login'
+          ? requestedPath
+          : landingPath(session),
+        { replace: true },
+      );
     } catch (error) {
       form.setError('root', { message: problemMessage(error) });
     }
@@ -87,6 +106,7 @@ export function LoginPage() {
           <span className="eyebrow">Hệ thống nội bộ</span>
           <h2>Chào mừng trở lại</h2>
           <p>Vai trò được xác định từ tài khoản sau khi đăng nhập.</p>
+          {sessionNotice ? <div className="form-alert">{sessionNotice}</div> : null}
           <Field label="Tên đăng nhập" error={form.formState.errors.username?.message}>
             <input
               className="input"

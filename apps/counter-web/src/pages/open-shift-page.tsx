@@ -1,11 +1,14 @@
 import { useForm } from 'react-hook-form';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
 import { z } from 'zod';
 
 import { useAuth } from '../auth/use-auth';
-import { Button, Card, Field } from '../components/ui';
+import { Button, Card, Field, Modal, Money } from '../components/ui';
+import { useCommandIntent } from '../hooks/use-command-intent';
 import { api, commandHeaders, problemMessage, requireData } from '../lib/api';
+import { formatMoney } from '../lib/format';
 
 const schema = z.object({
   openingCashVnd: z.string().regex(/^(0|[1-9][0-9]*)$/, 'Nhập số tiền nguyên không âm'),
@@ -15,6 +18,8 @@ type Input = z.infer<typeof schema>;
 export function OpenShiftPage() {
   const auth = useAuth();
   const navigate = useNavigate();
+  const commands = useCommandIntent();
+  const [reviewAmount, setReviewAmount] = useState<string | null>(null);
   const form = useForm<Input>({ defaultValues: { openingCashVnd: '0' } });
   const bootstrap = useQuery({
     queryKey: ['operations', 'bootstrap', 'open-shift'],
@@ -33,19 +38,26 @@ export function OpenShiftPage() {
       });
       return;
     }
+    setReviewAmount(parsed.data.openingCashVnd);
+  });
+
+  const confirmOpenShift = async () => {
+    if (reviewAmount === null) return;
     try {
-      requireData(
-        await api.POST('/shifts', {
-          body: parsed.data,
-          params: { header: commandHeaders({ idempotent: true }) },
-        }),
+      await commands.execute('open-shift', async (idempotencyKey) =>
+        requireData(
+          await api.POST('/shifts', {
+            body: { openingCashVnd: reviewAmount },
+            params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+          }),
+        ),
       );
       await auth.refresh();
       navigate('/rooms', { replace: true });
     } catch (error) {
       form.setError('root', { message: problemMessage(error) });
     }
-  });
+  };
 
   return (
     <main className="gate-page">
@@ -89,6 +101,17 @@ export function OpenShiftPage() {
               {...form.register('openingCashVnd')}
             />
           </Field>
+          <div className="amount-presets" aria-label="Chọn nhanh tiền đầu ca">
+            {['0', '500000', '1000000', '2000000'].map((amount) => (
+              <button
+                key={amount}
+                type="button"
+                onClick={() => form.setValue('openingCashVnd', amount)}
+              >
+                {formatMoney(amount)}
+              </button>
+            ))}
+          </div>
           {form.formState.errors.root ? (
             <div className="form-alert">{form.formState.errors.root.message}</div>
           ) : null}
@@ -97,10 +120,57 @@ export function OpenShiftPage() {
             type="submit"
             disabled={form.formState.isSubmitting}
           >
-            {form.formState.isSubmitting ? 'Đang mở ca…' : 'Mở ca và vào sơ đồ phòng'}
+            Mở ca và bắt đầu làm việc
+          </Button>
+          <Button
+            className="button-ghost button-wide"
+            type="button"
+            disabled={form.formState.isSubmitting}
+            onClick={() =>
+              void auth
+                .logout()
+                .then(() => navigate('/login', { replace: true }))
+                .catch((error: unknown) =>
+                  form.setError('root', { message: problemMessage(error) }),
+                )
+            }
+          >
+            Đăng xuất tài khoản này
           </Button>
         </form>
       </Card>
+      <Modal
+        open={reviewAmount !== null}
+        title="Xác nhận tiền mặt đầu ca"
+        description="Kiểm đếm lại trước khi mở ca. Ngày kinh doanh và thời điểm mở do máy chủ xác lập."
+        busy={commands.isPending}
+        onClose={() => setReviewAmount(null)}
+        footer={
+          <>
+            <Button className="button-secondary" onClick={() => setReviewAmount(null)}>
+              Nhập lại
+            </Button>
+            <Button
+              className="button-primary"
+              disabled={commands.isPending}
+              onClick={() => void confirmOpenShift()}
+            >
+              {commands.isPending ? 'Đang mở ca…' : 'Xác nhận mở ca'}
+            </Button>
+          </>
+        }
+      >
+        <div className="summary-grid">
+          <div>
+            <span>Thu ngân</span>
+            <strong>{auth.session?.user.displayName}</strong>
+          </div>
+          <div>
+            <span>Tiền đầu ca</span>
+            <Money value={reviewAmount ?? '0'} />
+          </div>
+        </div>
+      </Modal>
     </main>
   );
 }

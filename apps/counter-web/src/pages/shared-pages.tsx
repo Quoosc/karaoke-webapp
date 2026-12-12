@@ -1,7 +1,7 @@
 import type { components } from '@karaoke/api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { useAuth } from '../auth/use-auth';
 import {
@@ -16,8 +16,9 @@ import {
   PageHeader,
   StatusChip,
 } from '../components/ui';
+import { useCommandIntent } from '../hooks/use-command-intent';
 import { api, commandHeaders, problemMessage, requireData, requireOk } from '../lib/api';
-import { formatDateTime, formatMoney } from '../lib/format';
+import { formatBusinessDate, formatDateTime, formatMoney } from '../lib/format';
 
 export function CurrentShiftPage() {
   const auth = useAuth();
@@ -27,11 +28,15 @@ export function CurrentShiftPage() {
   const [preview, setPreview] = useState<components['schemas']['ShiftClosePreview'] | null>(null);
   const [actualCash, setActualCash] = useState('0');
   const [openingCash, setOpeningCash] = useState('');
+  const [openingCashOpen, setOpeningCashOpen] = useState(false);
+  const [closedShift, setClosedShift] = useState<components['schemas']['Shift'] | null>(null);
   const [error, setError] = useState((location.state as { notice?: string } | null)?.notice || '');
+  const commands = useCommandIntent();
 
   const shiftQuery = useQuery({
     queryKey: ['shift', 'current'],
     queryFn: async () => requireData(await api.GET('/shifts/current')),
+    refetchOnMount: 'always',
   });
 
   const previewMutation = useMutation({
@@ -45,16 +50,23 @@ export function CurrentShiftPage() {
     mutationFn: async () => {
       const shift = shiftQuery.data?.data;
       if (!shift) throw new Error('Không có ca đang mở');
-      return requireData(
-        await api.PATCH('/shifts/current/opening-cash', {
-          params: {
-            header: commandHeaders({ idempotent: true, version: shift.version }),
-          },
-          body: { openingCashVnd: openingCash },
-        }),
+      return commands.execute(`opening-cash:${openingCash}`, async (idempotencyKey) =>
+        requireData(
+          await api.PATCH('/shifts/current/opening-cash', {
+            params: {
+              header: commandHeaders({
+                idempotent: true,
+                idempotencyKey,
+                version: shift.version,
+              }),
+            },
+            body: { openingCashVnd: openingCash },
+          }),
+        ),
       );
     },
     onSuccess: async () => {
+      setOpeningCashOpen(false);
       setOpeningCash('');
       setError('');
       await queryClient.invalidateQueries({ queryKey: ['shift', 'current'] });
@@ -66,28 +78,68 @@ export function CurrentShiftPage() {
     mutationFn: async () => {
       const shift = shiftQuery.data?.data;
       if (!shift) throw new Error('Không có ca đang mở');
-      return requireData(
-        await api.POST('/shifts/current/close', {
-          params: {
-            header: commandHeaders({ idempotent: true, version: shift.version }),
-          },
-          body: { actualCashVnd: actualCash },
-        }),
+      return commands.execute('close-shift', async (idempotencyKey) =>
+        requireData(
+          await api.POST('/shifts/current/close', {
+            params: {
+              header: commandHeaders({
+                idempotent: true,
+                idempotencyKey,
+                version: shift.version,
+              }),
+            },
+            body: { actualCashVnd: actualCash },
+          }),
+        ),
       );
     },
-    onSuccess: async () => {
+    onSuccess: async (closed) => {
       setPreview(null);
+      setClosedShift(closed);
       await auth.refresh();
       void queryClient.invalidateQueries();
-      navigate('/login', { replace: true });
     },
     onError: (reason) => setError(problemMessage(reason)),
   });
 
+  if (closedShift)
+    return (
+      <Card className="success-card">
+        <span className="success-mark">✓</span>
+        <p className="eyebrow">Đã đóng ca</p>
+        <h1>Ca #{closedShift.shiftNo}</h1>
+        <Money value={closedShift.totalRevenueVnd ?? '0'} className="success-total" />
+        <p>
+          Chênh lệch tiền mặt: <strong>{formatMoney(closedShift.cashVarianceVnd ?? '0')}</strong>
+        </p>
+        {error ? (
+          <div className="form-alert" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <div className="success-actions">
+          <Button className="button-secondary" onClick={() => navigate('/open-shift')}>
+            Mở ca tiếp theo
+          </Button>
+          <Button
+            className="button-primary"
+            onClick={() =>
+              void auth
+                .logout()
+                .then(() => navigate('/login', { replace: true }))
+                .catch((reason: unknown) => setError(problemMessage(reason)))
+            }
+          >
+            Đăng xuất
+          </Button>
+        </div>
+      </Card>
+    );
   if (shiftQuery.isPending) return <LoadingState />;
   if (shiftQuery.error) return <ErrorState message={problemMessage(shiftQuery.error)} />;
   const shift = shiftQuery.data.data;
-  if (!shift) return <EmptyState title="Không có ca đang mở" />;
+  if (!shift)
+    return shiftQuery.isFetching ? <LoadingState /> : <Navigate to="/open-shift" replace />;
 
   return (
     <>
@@ -108,12 +160,12 @@ export function CurrentShiftPage() {
           <Money value={shift.openingCashVnd} />
         </Card>
         <Card>
-          <span>Doanh thu hiện tại</span>
-          <Money value={shift.totalRevenueVnd || '0'} />
+          <span>Doanh thu</span>
+          <strong>Xem trước đóng ca</strong>
         </Card>
         <Card>
           <span>Tiền mặt lý thuyết</span>
-          <Money value={shift.theoreticalCashVnd || shift.openingCashVnd} />
+          <strong>Xem trước đóng ca</strong>
         </Card>
       </div>
       <Card className="detail-card">
@@ -127,24 +179,15 @@ export function CurrentShiftPage() {
           Chỉ có thể thay đổi trước hóa đơn PAID đầu tiên; máy chủ sẽ từ chối bản ghi cũ hoặc ca
           không còn hợp lệ.
         </p>
-        <div className="inline-form">
-          <Field label="Tiền đầu ca mới" hint={`Hiện tại ${formatMoney(shift.openingCashVnd)}`}>
-            <input
-              className="input"
-              inputMode="numeric"
-              placeholder={shift.openingCashVnd}
-              value={openingCash}
-              onChange={(event) => setOpeningCash(event.target.value)}
-            />
-          </Field>
-          <Button
-            className="button-secondary"
-            onClick={() => openingCashMutation.mutate()}
-            disabled={!/^(0|[1-9][0-9]*)$/.test(openingCash) || openingCashMutation.isPending}
-          >
-            {openingCashMutation.isPending ? 'Đang lưu…' : 'Cập nhật'}
-          </Button>
-        </div>
+        <Button
+          className="button-secondary"
+          onClick={() => {
+            setOpeningCash(shift.openingCashVnd);
+            setOpeningCashOpen(true);
+          }}
+        >
+          Điều chỉnh tiền đầu ca
+        </Button>
       </Card>
       <Card className="detail-card">
         <div className="detail-card-heading">
@@ -166,10 +209,41 @@ export function CurrentShiftPage() {
         </Button>
       </Card>
       <Modal
+        open={openingCashOpen}
+        title="Điều chỉnh tiền đầu ca"
+        description="Chỉ có hiệu lực trước hóa đơn PAID đầu tiên; máy chủ là nơi quyết định cuối cùng."
+        busy={openingCashMutation.isPending}
+        onClose={() => setOpeningCashOpen(false)}
+        footer={
+          <>
+            <Button className="button-secondary" onClick={() => setOpeningCashOpen(false)}>
+              Hủy
+            </Button>
+            <Button
+              className="button-primary"
+              onClick={() => openingCashMutation.mutate()}
+              disabled={!/^(0|[1-9][0-9]*)$/.test(openingCash) || openingCashMutation.isPending}
+            >
+              {openingCashMutation.isPending ? 'Đang lưu…' : 'Lưu số tiền'}
+            </Button>
+          </>
+        }
+      >
+        <Field label="Tiền đầu ca mới" hint={`Hiện tại ${formatMoney(shift.openingCashVnd)}`}>
+          <input
+            className="input"
+            inputMode="numeric"
+            value={openingCash}
+            onChange={(event) => setOpeningCash(event.target.value)}
+          />
+        </Field>
+      </Modal>
+      <Modal
         open={Boolean(preview)}
         title="Đối soát và đóng ca"
         description="Không thể đóng khi còn blocker. Tiền chuyển khoản không được cộng vào tiền mặt lý thuyết."
         onClose={() => setPreview(null)}
+        busy={closeMutation.isPending}
         footer={
           <>
             <Button className="button-secondary" onClick={() => setPreview(null)}>
@@ -211,6 +285,14 @@ export function CurrentShiftPage() {
                   <div key={`${blocker.code}-${index}`}>
                     <b>{blocker.code}</b>
                     <span>{blocker.roomId || blocker.sessionId}</span>
+                    {blocker.sessionId ? (
+                      <Button
+                        className="button-ghost button-small"
+                        onClick={() => navigate(`/sessions/${blocker.sessionId}`)}
+                      >
+                        Mở phiên
+                      </Button>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -224,6 +306,16 @@ export function CurrentShiftPage() {
                 />
               </Field>
             )}
+            {!preview.blockers.length && /^(0|[1-9][0-9]*)$/.test(actualCash) ? (
+              <div className="info-banner">
+                Chênh lệch dự kiến:{' '}
+                <strong>
+                  {formatMoney(
+                    (BigInt(actualCash) - BigInt(preview.theoreticalCashVnd)).toString(),
+                  )}
+                </strong>
+              </div>
+            ) : null}
           </>
         ) : null}
       </Modal>
@@ -234,17 +326,34 @@ export function CurrentShiftPage() {
 export function InvoicesPage({ owner = false }: { owner?: boolean }) {
   const navigate = useNavigate();
   const [method, setMethod] = useState<'ALL' | 'CASH' | 'BANK_TRANSFER'>('ALL');
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const [fromBusinessDate, setFromBusinessDate] = useState('');
+  const [toBusinessDate, setToBusinessDate] = useState('');
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const cursor = cursors.at(-1);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setCursors([undefined]);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
   const query = useQuery({
-    queryKey: ['invoices', method, search],
+    queryKey: ['invoices', method, search, fromBusinessDate, toBusinessDate, cursor],
     queryFn: async () =>
       requireData(
         await api.GET('/invoices', {
           params: {
             query: {
               ...(method === 'ALL' ? {} : { paymentMethod: method }),
-              ...(search.trim() ? { query: search.trim() } : {}),
-              limit: 100,
+              ...(search ? { query: search } : {}),
+              ...(fromBusinessDate ? { fromBusinessDate } : {}),
+              ...(toBusinessDate ? { toBusinessDate } : {}),
+              ...(cursor ? { cursor } : {}),
+              limit: 30,
             },
           },
         }),
@@ -264,7 +373,10 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
           <button
             key={value}
             className={method === value ? 'active' : ''}
-            onClick={() => setMethod(value)}
+            onClick={() => {
+              setMethod(value);
+              setCursors([undefined]);
+            }}
           >
             {value === 'ALL' ? 'Tất cả' : value === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}
           </button>
@@ -273,10 +385,31 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
       <div className="toolbar-row">
         <input
           className="input search-input"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
           placeholder="Tìm mã hoặc số hóa đơn…"
           aria-label="Tìm mã hoặc số hóa đơn"
+        />
+        <input
+          className="input"
+          type="date"
+          value={fromBusinessDate}
+          onChange={(event) => {
+            setFromBusinessDate(event.target.value);
+            setCursors([undefined]);
+          }}
+          aria-label="Từ ngày kinh doanh"
+        />
+        <input
+          className="input"
+          type="date"
+          min={fromBusinessDate || undefined}
+          value={toBusinessDate}
+          onChange={(event) => {
+            setToBusinessDate(event.target.value);
+            setCursors([undefined]);
+          }}
+          aria-label="Đến ngày kinh doanh"
         />
       </div>
       <Card className="table-card">
@@ -300,7 +433,7 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
                       <strong>{invoice.invoiceCode}</strong>
                       <small>#{invoice.invoiceNo}</small>
                     </td>
-                    <td>{invoice.businessDate}</td>
+                    <td>{formatBusinessDate(invoice.businessDate)}</td>
                     <td>
                       <StatusChip state={invoice.paymentMethod}>{invoice.paymentMethod}</StatusChip>
                     </td>
@@ -327,6 +460,24 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
           <EmptyState title="Chưa có hóa đơn" />
         )}
       </Card>
+      <div className="page-actions">
+        <Button
+          className="button-secondary"
+          disabled={cursors.length === 1 || query.isFetching}
+          onClick={() => setCursors((current) => current.slice(0, -1))}
+        >
+          Trang trước
+        </Button>
+        <Button
+          className="button-secondary"
+          disabled={!query.data.page.nextCursor || query.isFetching}
+          onClick={() =>
+            setCursors((current) => [...current, query.data.page.nextCursor ?? undefined])
+          }
+        >
+          Trang sau
+        </Button>
+      </div>
     </>
   );
 }
@@ -334,6 +485,7 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
 export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
   const { invoiceId = '' } = useParams();
   const [notice, setNotice] = useState('');
+  const commands = useCommandIntent();
   const query = useQuery({
     queryKey: ['invoice', invoiceId],
     queryFn: async () =>
@@ -341,13 +493,15 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
   });
   const print = async () => {
     try {
-      requireData(
-        await api.POST('/invoices/{invoiceId}/print', {
-          params: {
-            path: { invoiceId },
-            header: commandHeaders({ idempotent: true }),
-          },
-        }),
+      await commands.execute(`print:${invoiceId}`, async (idempotencyKey) =>
+        requireData(
+          await api.POST('/invoices/{invoiceId}/print', {
+            params: {
+              path: { invoiceId },
+              header: commandHeaders({ idempotent: true, idempotencyKey }),
+            },
+          }),
+        ),
       );
       setNotice('Đã ghi nhận bản in. Hộp thoại in của trình duyệt sẽ mở.');
       window.print();
@@ -366,8 +520,12 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
         description={`Thanh toán ${formatDateTime(invoice.paidAt)}`}
         actions={
           !owner ? (
-            <Button className="button-primary" onClick={() => void print()}>
-              In / in lại
+            <Button
+              className="button-primary"
+              onClick={() => void print()}
+              disabled={commands.isPending}
+            >
+              {commands.isPending ? 'Đang ghi nhận bản in…' : 'In / in lại'}
             </Button>
           ) : undefined
         }
@@ -382,7 +540,7 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
           <dl>
             <div>
               <dt>Ngày kinh doanh</dt>
-              <dd>{invoice.businessDate}</dd>
+              <dd>{formatBusinessDate(invoice.businessDate)}</dd>
             </div>
             <div>
               <dt>Thu ngân</dt>
@@ -396,7 +554,15 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
           <h3>Tiền phòng</h3>
           {invoice.roomLines.map((line, index) => (
             <div className="invoice-line" key={index}>
-              <span>{line.roomName}</span>
+              <span>
+                <strong>
+                  {line.roomName} · {line.roomType}
+                </strong>
+                <small>
+                  {formatDateTime(line.startedAt)} → {formatDateTime(line.endedAt)} ·{' '}
+                  {line.billedMinutes} phút · {formatMoney(line.hourlyRateVnd)}/giờ
+                </small>
+              </span>
               <strong>{formatMoney(line.amountRawVnd)}</strong>
             </div>
           ))}
@@ -404,11 +570,34 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
           {invoice.itemLines.map((line, index) => (
             <div className="invoice-line" key={index}>
               <span>
-                {line.productName} × {line.quantityBaseUnits}
+                {line.productName} × {line.quantityBaseUnits} {line.baseUnitName} ·{' '}
+                {formatMoney(line.unitPriceVnd)}/đơn vị
               </span>
               <strong>{formatMoney(line.amountRawVnd)}</strong>
             </div>
           ))}
+          <div className="billing-summary">
+            <div>
+              <span>Tổng tiền phòng</span>
+              <strong>{formatMoney(invoice.roomSubtotalRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Tổng tiền hàng</span>
+              <strong>{formatMoney(invoice.itemSubtotalRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Phụ thu ({invoice.surchargeRateBps} bps)</span>
+              <strong>{formatMoney(invoice.surchargeRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Tổng trước làm tròn</span>
+              <strong>{formatMoney(invoice.preRoundTotalRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Điều chỉnh làm tròn</span>
+              <strong>{formatMoney(invoice.roundingAdjustmentRawVnd)}</strong>
+            </div>
+          </div>
           <div className="invoice-total">
             <span>Tổng thanh toán</span>
             <Money value={invoice.totalVnd} />
@@ -549,6 +738,7 @@ export function InventoryPage() {
 export function AccountPage() {
   const auth = useAuth();
   const navigate = useNavigate();
+  const commands = useCommandIntent();
   const [tab, setTab] = useState<'account' | 'password'>('account');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -556,11 +746,13 @@ export function AccountPage() {
   const change = async () => {
     setNotice('');
     try {
-      requireOk(
-        await api.POST('/auth/change-password', {
-          params: { header: commandHeaders({ idempotent: true }) },
-          body: { currentPassword, newPassword },
-        }),
+      await commands.execute('change-password', async (idempotencyKey) =>
+        requireOk(
+          await api.POST('/auth/change-password', {
+            params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
+            body: { currentPassword, newPassword },
+          }),
+        ),
       );
       setCurrentPassword('');
       setNewPassword('');
@@ -610,10 +802,24 @@ export function AccountPage() {
               </div>
               <div>
                 <dt>Ngày kinh doanh</dt>
-                <dd>{auth.session?.currentShift?.businessDate || 'Xác lập khi mở ca'}</dd>
+                <dd>
+                  {auth.session?.currentShift
+                    ? formatBusinessDate(auth.session.currentShift.businessDate)
+                    : 'Xác lập khi mở ca'}
+                </dd>
               </div>
             </dl>
-            <Button className="button-danger" onClick={() => void logout()}>
+            {auth.session?.user.role === 'CASHIER' && auth.session.currentShift ? (
+              <div className="info-banner">
+                Thu ngân phải xử lý blocker và đóng ca trước khi đăng xuất; máy chủ sẽ từ chối nếu
+                ca vẫn OPEN.
+              </div>
+            ) : null}
+            <Button
+              className="button-danger"
+              onClick={() => void logout()}
+              disabled={commands.isPending}
+            >
               Đăng xuất
             </Button>
           </Card>
@@ -642,9 +848,9 @@ export function AccountPage() {
             <Button
               className="button-primary"
               onClick={() => void change()}
-              disabled={!currentPassword || newPassword.length < 12}
+              disabled={!currentPassword || newPassword.length < 12 || commands.isPending}
             >
-              Đổi mật khẩu
+              {commands.isPending ? 'Đang cập nhật…' : 'Đổi mật khẩu'}
             </Button>
           </Card>
         ) : null}

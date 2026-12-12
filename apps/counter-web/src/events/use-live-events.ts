@@ -1,48 +1,157 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { apiBaseUrl } from '../lib/api';
-import { acceptEvent, type EventEnvelope } from './sse-event';
+import {
+  api,
+  apiBaseUrl,
+  commandHeaders,
+  notifyAuthRequired,
+  problemCode,
+  requireData,
+  requireOk,
+} from '../lib/api';
+import {
+  acceptEvent,
+  compareDecimalSequence,
+  consumeSseChunk,
+  type EventEnvelope,
+} from './sse-event';
 
-type ConnectionState = 'connected' | 'reconnecting' | 'offline';
-const cursorKey = 'karaoke:last-event-sequence';
+export type ConnectionState =
+  'synchronizing' | 'connected' | 'resynchronized' | 'reconnecting' | 'offline';
+function readSeenEventIds(storageKey: string) {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(storageKey) || '[]') as unknown;
+    return new Set(
+      Array.isArray(stored) ? stored.filter((value) => typeof value === 'string').slice(-500) : [],
+    );
+  } catch {
+    return new Set<string>();
+  }
+}
 
-export function useLiveEvents(enabled: boolean) {
+function rememberEventIds(storageKey: string, seen: Set<string>) {
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify([...seen]));
+  } catch {
+    // Reconnect still uses the sequence cursor when storage is restricted.
+  }
+}
+
+export function useLiveEvents(userId: string | undefined) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<ConnectionState>('offline');
-  const seen = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!userId) return;
+    const cursorKey = `karaoke:last-event-sequence:${userId}`;
+    const eventIdsKey = `karaoke:seen-event-ids:${userId}`;
+    const seen = readSeenEventIds(eventIdsKey);
     const controller = new AbortController();
     let attempt = 0;
     let stopped = false;
+    let acknowledgeTimer: ReturnType<typeof setTimeout> | undefined;
+    let resynchronizedTimer: ReturnType<typeof setTimeout> | undefined;
+    let acknowledged = '0';
+    let cursor: string | undefined;
+
+    const acknowledge = () => {
+      if (
+        stopped ||
+        !cursor ||
+        compareDecimalSequence(cursor, acknowledged) <= 0 ||
+        acknowledgeTimer
+      )
+        return;
+      acknowledgeTimer = setTimeout(() => {
+        const sequence = cursor;
+        if (!sequence || stopped) return;
+        void (async () => {
+          requireOk(
+            await api.PUT('/events/seen', {
+              headers: commandHeaders(),
+              body: { lastSeenSequence: sequence },
+              signal: controller.signal,
+            }),
+          );
+          acknowledged = sequence;
+        })()
+          .catch(() => undefined)
+          .finally(() => {
+            acknowledgeTimer = undefined;
+            if (acknowledged === sequence) acknowledge();
+          });
+      }, 400);
+    };
 
     const invalidate = (event: EventEnvelope) => {
-      if (!acceptEvent(seen.current, event.eventId)) return;
-      sessionStorage.setItem(cursorKey, event.sequence);
-      if (event.type === 'ROOM_STATE_CHANGED')
+      if (!acceptEvent(seen, event.eventId)) return;
+      if (event.type === 'ROOM_STATE_CHANGED') {
+        void queryClient.invalidateQueries({ queryKey: ['operations'] });
         void queryClient.invalidateQueries({ queryKey: ['rooms'] });
-      if (event.type === 'SESSION_UPDATED')
+      }
+      if (event.type === 'SESSION_UPDATED') {
+        void queryClient.invalidateQueries({ queryKey: ['operations'] });
         void queryClient.invalidateQueries({ queryKey: ['session'] });
-      if (event.type === 'SHIFT_UPDATED')
+        void queryClient.invalidateQueries({ queryKey: ['rooms'] });
+        void queryClient.invalidateQueries({ queryKey: ['invoices'] });
         void queryClient.invalidateQueries({ queryKey: ['shift'] });
-      if (event.type === 'INVENTORY_UPDATED')
         void queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      }
+      if (event.type === 'SHIFT_UPDATED') {
+        void queryClient.invalidateQueries({ queryKey: ['operations'] });
+        void queryClient.invalidateQueries({ queryKey: ['shift'] });
+        void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+        void queryClient.invalidateQueries({ queryKey: ['shifts'] });
+        void queryClient.invalidateQueries({ queryKey: ['reports'] });
+      }
+      if (event.type === 'INVENTORY_UPDATED') {
+        void queryClient.invalidateQueries({ queryKey: ['operations'] });
+        void queryClient.invalidateQueries({ queryKey: ['inventory'] });
+        void queryClient.invalidateQueries({ queryKey: ['products'] });
+        void queryClient.invalidateQueries({ queryKey: ['session'] });
+        void queryClient.invalidateQueries({ queryKey: ['reports', 'inventory'] });
+      }
+      rememberEventIds(eventIdsKey, seen);
     };
 
     const connect = async (): Promise<void> => {
       while (!stopped) {
         try {
-          setState(attempt ? 'reconnecting' : 'offline');
-          const cursor = sessionStorage.getItem(cursorKey) || '0';
+          setState(attempt ? 'reconnecting' : 'synchronizing');
+          if (cursor === undefined) {
+            const bootstrap = requireData(
+              await api.GET('/operations/bootstrap', {
+                signal: controller.signal,
+              }),
+            );
+            cursor = bootstrap.lastEventSequence;
+            try {
+              const saved = sessionStorage.getItem(cursorKey);
+              if (saved && /^\d+$/.test(saved) && compareDecimalSequence(saved, cursor) <= 0)
+                cursor = saved;
+            } catch {
+              // The bootstrap cursor is sufficient when browser storage is unavailable.
+            }
+            await queryClient.invalidateQueries();
+          }
+          if (stopped) return;
           const response = await fetch(`${apiBaseUrl}/events/stream`, {
             credentials: 'include',
             headers: { Accept: 'text/event-stream', 'Last-Event-ID': cursor },
             signal: controller.signal,
           });
+          if (response.status === 401) {
+            notifyAuthRequired();
+            stopped = true;
+            return;
+          }
           if (!response.ok || !response.body) throw new Error(`SSE ${response.status}`);
-          setState('connected');
+          acknowledge();
+          if (attempt) {
+            setState('resynchronized');
+            resynchronizedTimer = setTimeout(() => setState('connected'), 1_500);
+          } else setState('connected');
           attempt = 0;
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -50,25 +159,29 @@ export function useLiveEvents(enabled: boolean) {
           while (!stopped) {
             const chunk = await reader.read();
             if (chunk.done) break;
-            buffer += decoder.decode(chunk.value, { stream: true });
-            const frames = buffer.split('\n\n');
-            buffer = frames.pop() || '';
-            for (const frame of frames) {
-              const data = frame
-                .split('\n')
-                .find((line) => line.startsWith('data: '))
-                ?.slice(6);
-              if (!data) continue;
-              const event = JSON.parse(data) as EventEnvelope;
+            const parsed = consumeSseChunk(buffer, decoder.decode(chunk.value, { stream: true }));
+            buffer = parsed.buffer;
+            for (const event of parsed.events) {
+              if (compareDecimalSequence(event.sequence, cursor) <= 0) continue;
               invalidate(event);
+              cursor = event.sequence;
+              try {
+                sessionStorage.setItem(cursorKey, cursor);
+              } catch {
+                // The in-memory cursor is retained until unmount.
+              }
+              acknowledge();
             }
           }
           if (!stopped) throw new Error('SSE connection ended');
         } catch (error) {
           if (stopped || (error instanceof DOMException && error.name === 'AbortError')) return;
+          if (problemCode(error) === 'AUTH_REQUIRED') return;
+          if (resynchronizedTimer) clearTimeout(resynchronizedTimer);
           attempt += 1;
           setState(navigator.onLine ? 'reconnecting' : 'offline');
-          const delay = Math.min(10_000, 500 * 2 ** Math.min(attempt, 4));
+          const baseDelay = Math.min(10_000, 500 * 2 ** Math.min(attempt, 4));
+          const delay = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
           await new Promise((resolve) => setTimeout(resolve, delay));
         }
       }
@@ -78,8 +191,10 @@ export function useLiveEvents(enabled: boolean) {
     return () => {
       stopped = true;
       controller.abort();
+      if (acknowledgeTimer) clearTimeout(acknowledgeTimer);
+      if (resynchronizedTimer) clearTimeout(resynchronizedTimer);
     };
-  }, [enabled, queryClient]);
+  }, [queryClient, userId]);
 
   return state;
 }

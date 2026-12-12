@@ -280,6 +280,11 @@ small {
   background: #12b76a;
   box-shadow: 0 0 0 4px rgb(18 183 106 / 12%);
 }
+.connection-resynchronized span {
+  background: #12b76a;
+  box-shadow: 0 0 0 4px rgb(18 183 106 / 12%);
+}
+.connection-synchronizing span,
 .connection-reconnecting span {
   background: #f79009;
   animation: pulse 1s infinite;
@@ -783,6 +788,21 @@ small {
   background: #f8fafc;
   cursor: pointer;
   font-weight: 800;
+}
+.quantity-control input {
+  width: 44px;
+  min-width: 35px;
+  padding: 0 3px;
+  border: 0;
+  outline: 0;
+  background: white;
+  text-align: center;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+.quantity-control input:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--blue-500);
 }
 .quantity-control span {
   min-width: 35px;
@@ -1296,6 +1316,9 @@ small {
   background: #f8fafc;
   border-top: 1px solid var(--line);
 }
+.modal[aria-busy='true'] {
+  cursor: wait;
+}
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1562,6 +1585,23 @@ small {
 .money-input {
   font-size: 1.2rem;
   font-weight: 800;
+}
+.amount-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 16px;
+}
+.amount-presets button {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--blue-600);
+  background: #f8fafc;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
 }
 
 @keyframes spin {

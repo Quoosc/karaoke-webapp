@@ -1,11 +1,36 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 
-import { api, commandHeaders, rememberCsrf, requireData, requireOk } from '../lib/api';
+import {
+  api,
+  authRequiredEvent,
+  commandHeaders,
+  rememberCsrf,
+  requireData,
+  requireOk,
+} from '../lib/api';
 import { AuthContext, type AuthContextValue } from './auth-store';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const expireSession = () => {
+      rememberCsrf(undefined);
+      try {
+        window.sessionStorage.setItem(
+          'karaoke:auth-notice',
+          'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+        );
+      } catch {
+        // Restricted browser storage must not block authentication cleanup.
+      }
+      queryClient.clear();
+    };
+    window.addEventListener(authRequiredEvent, expireSession);
+    return () => window.removeEventListener(authRequiredEvent, expireSession);
+  }, [queryClient]);
+
   const sessionQuery = useQuery({
     queryKey: ['auth', 'me'],
     queryFn: async () => {
