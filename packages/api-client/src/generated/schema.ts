@@ -414,7 +414,10 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /** Set Session Item Quantity */
+    /**
+     * Set Session Item Quantity
+     * @description Address a line in the billing group through its active root session. Inventory movements retain the session that originally received the line.
+     */
     patch: operations['setSessionItemQuantity'];
     trace?: never;
   };
@@ -684,7 +687,10 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /** Update Product */
+    /**
+     * Update Product
+     * @description A beer product keeps its sealed package unit, factor, base unit and stock policy while its main stock or room allocations are positive. A second package size in concurrent use requires a separate product code. Conflicting edits return 422 INVALID_PRODUCT_UNIT.
+     */
     patch: operations['updateProduct'];
     trace?: never;
   };
@@ -1062,6 +1068,8 @@ export interface components {
       openingCashVnd: components['schemas']['MoneyVnd'];
     };
     ShiftClosePreview: {
+      previewToken: components['schemas']['ShiftPreviewToken'];
+      openingCashVnd: components['schemas']['MoneyVnd'];
       shiftId: components['schemas']['Uuid'];
       cashInvoiceCount: number;
       cashRevenueVnd: components['schemas']['MoneyVnd'];
@@ -1078,7 +1086,11 @@ export interface components {
         sessionId?: string | null;
       }[];
     };
+    /** @description Opaque validator for the shift and reconciliation figures shown by previewShiftClose. */
+    ShiftPreviewToken: string;
     CloseShiftRequest: {
+      /** @description When supplied, a stale preview fails with HTTP 412 VERSION_MISMATCH. Legacy callers may omit it. */
+      previewToken?: components['schemas']['ShiftPreviewToken'];
       actualCashVnd: components['schemas']['MoneyVnd'];
     };
     Room: {
@@ -2052,6 +2064,7 @@ export interface operations {
         };
       };
       409: components['responses']['Conflict'];
+      412: components['responses']['VersionMismatch'];
       422: components['responses']['ValidationFailed'];
     };
   };

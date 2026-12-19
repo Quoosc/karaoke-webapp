@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../common/database/audit.service';
 import { CommandService } from '../../common/database/command.service';
+import { LockService } from '../../common/database/lock.service';
 import { OutboxService } from '../../common/database/outbox.service';
 import type { TransactionClient } from '../../common/database/transaction.service';
 import { DomainException } from '../../common/http/domain.exception';
@@ -47,6 +48,7 @@ export const movementView = (m: InventoryMovement) => ({
 @Injectable()
 export class InventoryService {
   constructor(
+    private readonly locks: LockService,
     private readonly prisma: PrismaService,
     private readonly commands: CommandService,
     private readonly audit: AuditService,
@@ -132,6 +134,7 @@ export class InventoryService {
       request: body,
       responseStatus: 201,
       operation: async (tx, requestId) => {
+        await this.locks.lockUuidRows(tx, 'products', [body.productId]);
         const unit = await tx.productUnit.findUnique({ where: { id: body.productUnitId } });
         if (!unit || unit.productId !== body.productId || !unit.isActive)
           throw new DomainException(
@@ -149,6 +152,7 @@ export class InventoryService {
           reason: body.reason,
         });
         await this.auditMovement(tx, principal.id, requestId, movement);
+        await this.stockChanged(tx, movement);
         return movementView(movement);
       },
     });
@@ -188,6 +192,7 @@ export class InventoryService {
       request: body,
       responseStatus: 201,
       operation: async (tx, requestId) => {
+        await this.locks.lockUuidRows(tx, 'products', [body.productId]);
         const movement = await this.globalDelta(tx, {
           productId: body.productId,
           location: body.location,
@@ -198,6 +203,7 @@ export class InventoryService {
           reason: body.reason,
         });
         await this.auditMovement(tx, principal.id, requestId, movement);
+        await this.stockChanged(tx, movement);
         return movementView(movement);
       },
     });
@@ -215,6 +221,8 @@ export class InventoryService {
     },
   ) {
     if (input.stockPolicy === StockPolicy.NOT_TRACKED) return;
+    if (input.stockPolicy === StockPolicy.BEER_SEALED_CASE)
+      await this.requireWholeCases(tx, input.productId, input.quantity);
     const global = await this.lockGlobal(tx, input.productId, GlobalStockLocation.MAIN_STOCK);
     if (global < input.quantity)
       throw new DomainException(
@@ -363,8 +371,21 @@ export class InventoryService {
       reason: string;
     },
   ) {
-    if (!(await tx.product.findUnique({ where: { id: input.productId } })))
-      throw new NotFoundException('Product not found');
+    const product = await tx.product.findUnique({
+      where: { id: input.productId },
+      select: { stockPolicy: true },
+    });
+    if (!product) throw new NotFoundException('Product not found');
+    if (
+      input.location === GlobalStockLocation.LOOSE_STOCK &&
+      product.stockPolicy !== StockPolicy.BEER_SEALED_CASE &&
+      input.delta > 0n
+    )
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'REQUEST_FAILED',
+        'Only beer can be added to loose stock',
+      );
     const before = await this.lockGlobal(tx, input.productId, input.location);
     const after = before + input.delta;
     if (after < 0n)
@@ -373,6 +394,11 @@ export class InventoryService {
         'STOCK_BALANCE_WOULD_BE_NEGATIVE',
         'Stock balance would be negative',
       );
+    if (
+      product.stockPolicy === StockPolicy.BEER_SEALED_CASE &&
+      input.location === GlobalStockLocation.MAIN_STOCK
+    )
+      await this.requireWholeCases(tx, input.productId, after);
     await tx.stockBalance.update({
       where: { productId_location: { productId: input.productId, location: input.location } },
       data: { quantityBaseUnits: after, version: { increment: 1 } },
@@ -400,14 +426,30 @@ export class InventoryService {
       actorUserId: input.actorUserId,
       reason: input.reason,
     });
-    await this.outbox.append(tx, {
+    return movement;
+  }
+  private async requireWholeCases(tx: TransactionClient, productId: string, quantity: bigint) {
+    const packages = await tx.productUnit.findMany({
+      where: { productId, isActive: true, isSealedPackage: true },
+      select: { factorToBase: true },
+      take: 2,
+    });
+    const [sealed] = packages;
+    if (packages.length !== 1 || !sealed || quantity % sealed.factorToBase !== 0n)
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'INVALID_PRODUCT_UNIT',
+        'Main stock requires whole sealed cases',
+      );
+  }
+  private stockChanged(tx: TransactionClient, movement: InventoryMovement) {
+    return this.outbox.append(tx, {
       eventId: randomUUID(),
       eventType: 'INVENTORY_UPDATED',
       aggregateType: 'Product',
-      aggregateId: input.productId,
-      payload: { productId: input.productId, movementId: movement.id },
+      aggregateId: movement.productId,
+      payload: { productId: movement.productId, movementId: movement.id },
     });
-    return movement;
   }
   private async lockGlobal(
     tx: TransactionClient,

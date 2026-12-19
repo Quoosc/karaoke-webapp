@@ -7,6 +7,7 @@ import { useAuth } from '../auth/use-auth';
 import { landingPath } from '../auth/route-policy';
 import { problemMessage } from '../lib/api';
 import { Button, Field } from '../components/ui';
+import { CounterIcon } from '../components/counter-icon';
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, 'Nhập tên đăng nhập'),
@@ -27,6 +28,7 @@ export function LoginPage() {
     }
   })();
   const [rememberUsername, setRememberUsername] = useState(Boolean(rememberedUsername));
+  const [showPassword, setShowPassword] = useState(false);
   const [sessionNotice] = useState(() => {
     try {
       const notice = window.sessionStorage.getItem('karaoke:auth-notice') ?? '';
@@ -83,46 +85,83 @@ export function LoginPage() {
   return (
     <main className="login-page">
       <section className="login-brand-panel">
-        <div className="login-pattern" />
+        <div className="login-pattern" aria-hidden="true" />
         <div className="login-brand-content">
-          <span className="login-logo">♪ KARAOKE NAM PHONG</span>
-          <h1>Quản lý karaoke minh bạch và liền mạch.</h1>
-          <p>Một không gian vận hành tập trung cho quầy thu ngân và khu vực quản trị nội bộ.</p>
+          <span className="login-logo">
+            <CounterIcon name="mic" />
+          </span>
+          <h1>
+            <span>KARAOKE</span> NAM PHONG
+          </h1>
+          <p>Hệ thống quản lý vận hành chuyên nghiệp</p>
           <div className="login-benefits">
             <span>
-              <b>01</b> Trạng thái phòng cập nhật trực tiếp
+              <CounterIcon name="rooms" /> Theo dõi phòng và gọi món theo thời gian thực
             </span>
             <span>
-              <b>02</b> Thanh toán từ số liệu máy chủ
+              <CounterIcon name="lock" /> Thanh toán từ số liệu máy chủ
             </span>
             <span>
-              <b>03</b> Quyền truy cập theo tài khoản
+              <CounterIcon name="chart" /> Báo cáo ca và tồn kho minh bạch
             </span>
           </div>
         </div>
       </section>
       <section className="login-form-panel">
         <form className="login-card" onSubmit={submit}>
-          <span className="eyebrow">Hệ thống nội bộ</span>
-          <h2>Chào mừng trở lại</h2>
-          <p>Vai trò được xác định từ tài khoản sau khi đăng nhập.</p>
-          {sessionNotice ? <div className="form-alert">{sessionNotice}</div> : null}
+          <h2>Đăng nhập</h2>
+          <p>Nhập thông tin tài khoản để tiếp tục.</p>
+          {sessionNotice ? (
+            <div className="form-alert" role="status">
+              {sessionNotice}
+            </div>
+          ) : null}
           <Field label="Tên đăng nhập" error={form.formState.errors.username?.message}>
-            <input
-              className="input"
-              autoComplete="username"
-              autoFocus
-              {...form.register('username')}
-            />
+            <span className="login-input">
+              <CounterIcon name="user" />
+              <input
+                className="input"
+                autoComplete="username"
+                placeholder="Nhập tên đăng nhập"
+                autoFocus
+                {...form.register('username')}
+              />
+            </span>
           </Field>
-          <Field label="Mật khẩu" error={form.formState.errors.password?.message}>
-            <input
-              className="input"
-              type="password"
-              autoComplete="current-password"
-              {...form.register('password')}
-            />
-          </Field>
+          <div className="login-password">
+            <label className="field" htmlFor="login-password">
+              <span className="field-label">Mật khẩu</span>
+            </label>
+            <div className="login-input">
+              <CounterIcon name="lock" />
+              <input
+                id="login-password"
+                className="input"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                placeholder="Nhập mật khẩu"
+                aria-invalid={Boolean(form.formState.errors.password)}
+                aria-describedby={
+                  form.formState.errors.password ? 'login-password-error' : undefined
+                }
+                {...form.register('password')}
+              />
+              <button
+                type="button"
+                className="login-password-toggle"
+                aria-controls="login-password"
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                onClick={() => setShowPassword(!showPassword)}
+              >
+                <CounterIcon name={showPassword ? 'eyeOff' : 'eye'} />
+              </button>
+            </div>
+            {form.formState.errors.password ? (
+              <span className="field-error" id="login-password-error">
+                {form.formState.errors.password.message}
+              </span>
+            ) : null}
+          </div>
           <label className="checkbox-row">
             <input
               type="checkbox"
@@ -132,16 +171,21 @@ export function LoginPage() {
             <span>Nhớ tên đăng nhập trên thiết bị này</span>
           </label>
           {form.formState.errors.root ? (
-            <div className="form-alert">{form.formState.errors.root.message}</div>
+            <div className="form-alert" role="alert">
+              {form.formState.errors.root.message}
+            </div>
           ) : null}
           <Button
-            className="button-primary button-wide"
+            className="button-primary button-wide login-submit"
             type="submit"
             disabled={form.formState.isSubmitting}
           >
             {form.formState.isSubmitting ? 'Đang đăng nhập…' : 'Đăng nhập'}
+            {!form.formState.isSubmitting ? <CounterIcon name="arrow" /> : null}
           </Button>
-          <small>Quên mật khẩu? Liên hệ Owner để được hỗ trợ.</small>
+          <small>
+            <CounterIcon name="lock" /> Quên mật khẩu? Liên hệ Chủ quán để được hỗ trợ.
+          </small>
         </form>
       </section>
     </main>

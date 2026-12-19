@@ -41,6 +41,7 @@ If a mockup conflicts with a higher source, the source wins. Record a missing de
 - [Information architecture](information-architecture.md)
 - [Design-system foundation](design-system-foundation.md)
 - [Design prototype handoff](design-prototype-handoff.md)
+- [Đối chiếu giao diện Nam Phong và checklist nghiệm thu](nam-phong-visual-restoration.md)
 - [Traceability matrix](traceability-matrix.md)
 
 ## Design-to-production workflow

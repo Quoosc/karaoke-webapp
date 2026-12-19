@@ -1,21 +1,31 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
 import { InventoryMovementType, PaymentMethod, Prisma } from '../../generated/prisma/client';
 import { optionalBusinessDateRange, utcBusinessDate } from '../../common/http/query.dto';
 import type { ReportsInventoryQueryDto, ReportsRevenueQueryDto } from './reports.dto';
-const date = (value: string | undefined, fallback: Date) =>
-  value ? utcBusinessDate(value) : fallback;
 @Injectable()
 export class ReportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
+
+  private range(query: ReportsInventoryQueryDto) {
+    const bounds = optionalBusinessDateRange(query.fromBusinessDate, query.toBusinessDate);
+    const zone = this.config.get<string>('VENUE_TIMEZONE', 'Asia/Ho_Chi_Minh');
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const end = bounds.lte ?? utcBusinessDate(today);
+    const start = bounds.gte ?? new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+    return { start, end, zone };
+  }
   async revenue(query: ReportsRevenueQueryDto) {
-    optionalBusinessDateRange(query.fromBusinessDate, query.toBusinessDate);
-    const now = new Date(),
-      start = date(
-        query.fromBusinessDate,
-        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
-      ),
-      end = date(query.toBusinessDate, now);
+    const { start, end } = this.range(query);
     const invoices = await this.prisma.invoice.findMany({
       where: {
         businessDate: { gte: start, lte: end },
@@ -62,22 +72,47 @@ export class ReportsService {
     };
   }
   async inventory(query: ReportsInventoryQueryDto) {
-    optionalBusinessDateRange(query.fromBusinessDate, query.toBusinessDate);
-    const now = new Date(),
-      start = date(
-        query.fromBusinessDate,
-        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
-      ),
-      end = new Date(date(query.toBusinessDate, now).getTime() + 86_400_000 - 1);
-    const [products, movements, global, session] = await Promise.all([
+    const { start, end, zone } = this.range(query);
+    const fromBusinessDate = start.toISOString().slice(0, 10);
+    const toBusinessDate = end.toISOString().slice(0, 10);
+    const [localDay] = await this.prisma.$queryRaw<Array<{ since: Date; until: Date }>>`
+      SELECT ${fromBusinessDate}::date::timestamp AT TIME ZONE ${zone} AS since,
+             (${toBusinessDate}::date + 1)::timestamp AT TIME ZONE ${zone} AS until
+    `;
+    if (!localDay) throw new Error('Missing venue day boundaries');
+    const businessDate = { gte: start, lte: end };
+    const [products, movements, global, session, sales] = await Promise.all([
       this.prisma.product.findMany({ include: { baseUnit: true }, orderBy: { name: 'asc' } }),
-      this.prisma.inventoryMovement.findMany({ where: { occurredAt: { gte: start, lte: end } } }),
+      this.prisma.inventoryMovement.findMany({
+        where: {
+          OR: [
+            { invoice: { businessDate } },
+            { fromSession: { businessDate } },
+            { toSession: { businessDate } },
+            {
+              invoiceId: null,
+              fromSessionId: null,
+              toSessionId: null,
+              occurredAt: { gte: localDay.since, lt: localDay.until },
+            },
+          ],
+        },
+      }),
       this.prisma.stockBalance.findMany(),
       this.prisma.sessionStockBalance.groupBy({
         by: ['productId'],
         _sum: { quantityBaseUnits: true },
       }),
+      this.prisma.$queryRaw<Array<{ productId: string; quantity: string }>>`
+        SELECT item.product_id AS "productId", SUM(line.quantity_base_units)::text AS quantity
+        FROM invoice_item_lines AS line
+        JOIN invoices AS invoice ON invoice.id = line.invoice_id
+        JOIN session_items AS item ON item.id = line.source_session_item_id
+        WHERE invoice.business_date BETWEEN ${fromBusinessDate}::date AND ${toBusinessDate}::date
+        GROUP BY item.product_id
+      `,
     ]);
+    const soldByProduct = new Map(sales.map((sale) => [sale.productId, sale.quantity]));
     const rows = products.map((p) => {
       const matching = (type: InventoryMovementType) =>
         movements.filter((m) => m.productId === p.id && m.movementType === type);
@@ -92,7 +127,7 @@ export class ReportsService {
         productId: p.id,
         productName: p.name,
         baseUnitName: p.baseUnit.name,
-        soldBaseUnits: sum(InventoryMovementType.SALE).toString(),
+        soldBaseUnits: soldByProduct.get(p.id) ?? '0',
         returnedToMainBaseUnits: sum(InventoryMovementType.RETURN_TO_MAIN).toString(),
         returnedToLooseBaseUnits: sum(InventoryMovementType.RETURN_TO_LOOSE).toString(),
         internalUseBaseUnits: sum(InventoryMovementType.INTERNAL_USE).toString(),
@@ -113,9 +148,10 @@ export class ReportsService {
       };
     });
     return {
-      fromBusinessDate: start.toISOString().slice(0, 10),
-      toBusinessDate: end.toISOString().slice(0, 10),
-      topSellingProducts: [...rows]
+      fromBusinessDate,
+      toBusinessDate,
+      topSellingProducts: rows
+        .filter((row) => row.soldBaseUnits !== '0')
         .sort((a, b) => {
           const soldA = BigInt(a.soldBaseUnits),
             soldB = BigInt(b.soldBaseUnits);

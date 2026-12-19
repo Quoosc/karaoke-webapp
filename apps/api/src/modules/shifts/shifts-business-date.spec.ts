@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { LockService } from '../../common/database/lock.service';
 import { Role } from '../../generated/prisma/client';
 import { ShiftsService } from './shifts.service';
 
@@ -62,6 +63,7 @@ describe('ShiftsService venue business date', () => {
       { append: jest.fn() } as never,
       { append: jest.fn() } as never,
       { get: jest.fn().mockReturnValue('Asia/Ho_Chi_Minh') } as never,
+      new LockService(),
     );
 
     await service.open(principal, randomUUID(), '0');

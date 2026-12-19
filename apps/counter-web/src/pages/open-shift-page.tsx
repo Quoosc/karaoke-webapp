@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { useAuth } from '../auth/use-auth';
 import { Button, Card, Field, Modal, Money } from '../components/ui';
+import { CounterIcon } from '../components/counter-icon';
 import { useCommandIntent } from '../hooks/use-command-intent';
 import { api, commandHeaders, problemMessage, requireData } from '../lib/api';
 import { formatMoney } from '../lib/format';
@@ -62,82 +63,89 @@ export function OpenShiftPage() {
   return (
     <main className="gate-page">
       <Card className="gate-card">
-        <span className="gate-icon">◷</span>
-        <p className="eyebrow">Bắt đầu ca làm việc</p>
-        <h1>Nhập tiền mặt đầu ca</h1>
-        <p>Mọi thao tác quầy được khóa cho đến khi ca mở thành công trên máy chủ.</p>
-        <dl className="gate-meta">
-          <div>
-            <dt>Thu ngân</dt>
-            <dd>{auth.session?.user.displayName}</dd>
-          </div>
-          <div>
-            <dt>Thời gian máy chủ</dt>
-            <dd>
-              {bootstrap.isPending
-                ? 'Đang đồng bộ…'
-                : bootstrap.data
-                  ? new Intl.DateTimeFormat('vi-VN', {
-                      dateStyle: 'full',
-                      timeStyle: 'short',
-                    }).format(new Date(bootstrap.data.serverTime))
-                  : 'Chưa thể đồng bộ giờ máy chủ'}
-            </dd>
-          </div>
-          <div>
-            <dt>Ngày kinh doanh</dt>
-            <dd>Hệ thống xác lập khi mở ca</dd>
-          </div>
-        </dl>
-        <form onSubmit={submit}>
-          <Field
-            label="Tiền mặt đầu ca"
-            hint="Đơn vị VND, không dùng dấu phân cách"
-            error={form.formState.errors.openingCashVnd?.message}
-          >
-            <input
-              className="input money-input"
-              inputMode="numeric"
-              {...form.register('openingCashVnd')}
-            />
-          </Field>
-          <div className="amount-presets" aria-label="Chọn nhanh tiền đầu ca">
-            {['0', '500000', '1000000', '2000000'].map((amount) => (
-              <button
-                key={amount}
-                type="button"
-                onClick={() => form.setValue('openingCashVnd', amount)}
-              >
-                {formatMoney(amount)}
-              </button>
-            ))}
-          </div>
-          {form.formState.errors.root ? (
-            <div className="form-alert">{form.formState.errors.root.message}</div>
-          ) : null}
-          <Button
-            className="button-primary button-wide"
-            type="submit"
-            disabled={form.formState.isSubmitting}
-          >
-            Mở ca và bắt đầu làm việc
-          </Button>
-          <Button
-            className="button-ghost button-wide"
-            type="button"
-            disabled={form.formState.isSubmitting}
-            onClick={() =>
-              void auth
-                .logout()
-                .then(() => navigate('/login', { replace: true }))
-                .catch((error: unknown) =>
-                  form.setError('root', { message: problemMessage(error) }),
-                )
-            }
-          >
-            Đăng xuất tài khoản này
-          </Button>
-        </form>
+        <header className="gate-heading">
+          <span className="gate-icon">
+            <CounterIcon name="clock" />
+          </span>
+          <p className="eyebrow">Bắt đầu ca làm việc</p>
+          <h1>Nhập tiền mặt đầu ca</h1>
+          <p>Mọi thao tác quầy được khóa cho đến khi ca mở thành công trên máy chủ.</p>
+        </header>
+        <div className="gate-content">
+          <dl className="gate-meta">
+            <div>
+              <dt>Thu ngân</dt>
+              <dd>{auth.session?.user.displayName}</dd>
+            </div>
+            <div>
+              <dt>Thời gian máy chủ</dt>
+              <dd>
+                {bootstrap.isPending
+                  ? 'Đang đồng bộ…'
+                  : bootstrap.data
+                    ? new Intl.DateTimeFormat('vi-VN', {
+                        dateStyle: 'full',
+                        timeStyle: 'short',
+                        timeZone: 'Asia/Ho_Chi_Minh',
+                      }).format(new Date(bootstrap.data.serverTime))
+                    : 'Chưa thể đồng bộ giờ máy chủ'}
+              </dd>
+            </div>
+            <div>
+              <dt>Ngày kinh doanh</dt>
+              <dd>Hệ thống xác lập khi mở ca</dd>
+            </div>
+          </dl>
+          <form onSubmit={submit}>
+            <Field
+              label="Tiền mặt đầu ca"
+              hint="Đơn vị VND, không dùng dấu phân cách"
+              error={form.formState.errors.openingCashVnd?.message}
+            >
+              <input
+                className="input money-input"
+                inputMode="numeric"
+                {...form.register('openingCashVnd')}
+              />
+            </Field>
+            <div className="amount-presets" aria-label="Chọn nhanh tiền đầu ca">
+              {['0', '500000', '1000000', '2000000'].map((amount) => (
+                <button
+                  key={amount}
+                  type="button"
+                  onClick={() => form.setValue('openingCashVnd', amount)}
+                >
+                  {formatMoney(amount)}
+                </button>
+              ))}
+            </div>
+            {form.formState.errors.root ? (
+              <div className="form-alert">{form.formState.errors.root.message}</div>
+            ) : null}
+            <Button
+              className="button-primary button-wide"
+              type="submit"
+              disabled={form.formState.isSubmitting}
+            >
+              Mở ca và bắt đầu làm việc
+            </Button>
+            <Button
+              className="button-ghost button-wide"
+              type="button"
+              disabled={form.formState.isSubmitting}
+              onClick={() =>
+                void auth
+                  .logout()
+                  .then(() => navigate('/login', { replace: true }))
+                  .catch((error: unknown) =>
+                    form.setError('root', { message: problemMessage(error) }),
+                  )
+              }
+            >
+              Đăng xuất tài khoản này
+            </Button>
+          </form>
+        </div>
       </Card>
       <Modal
         open={reviewAmount !== null}

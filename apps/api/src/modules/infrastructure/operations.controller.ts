@@ -16,11 +16,13 @@ export class OperationsController {
   @Get('bootstrap') @ApiOperation({ operationId: 'getOperationsBootstrap' }) async bootstrap(
     @Req() req: AuthenticatedRequest,
   ) {
-    const [user, shift, roomMap, last] = await Promise.all([
+    // Read the replay boundary before the initial data. A write committed during bootstrap
+    // may already appear in the snapshot, but must still be eligible for SSE replay.
+    const last = await this.prisma.outboxEvent.findFirst({ orderBy: { sequenceNo: 'desc' } });
+    const [user, shift, roomMap] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({ where: { id: req.user.id } }),
       this.prisma.shift.findFirst({ where: { status: ShiftStatus.OPEN } }),
       this.rooms.map(),
-      this.prisma.outboxEvent.findFirst({ orderBy: { sequenceNo: 'desc' } }),
     ]);
     return {
       serverTime: new Date(),

@@ -84,8 +84,7 @@ export class EventsController {
       } catch {
         consecutiveFailures += 1;
         if (consecutiveFailures >= 3) {
-          if (!closed)
-            reply.raw.write('event: error\ndata: {"code":"EVENT_STREAM_UNAVAILABLE"}\n\n');
+          if (!closed) reply.raw.end('event: error\ndata: {"code":"EVENT_STREAM_UNAVAILABLE"}\n\n');
           break;
         }
         await this.wait(Math.min(250 * 2 ** (consecutiveFailures - 1), 2_000));

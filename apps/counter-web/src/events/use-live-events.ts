@@ -40,7 +40,18 @@ function rememberEventIds(storageKey: string, seen: Set<string>) {
 
 export function useLiveEvents(userId: string | undefined) {
   const queryClient = useQueryClient();
-  const [state, setState] = useState<ConnectionState>('offline');
+  const [streamState, setState] = useState<ConnectionState>('synchronizing');
+  const [online, setOnline] = useState(() => navigator.onLine);
+
+  useEffect(() => {
+    const handleNetwork = () => setOnline(navigator.onLine);
+    window.addEventListener('offline', handleNetwork);
+    window.addEventListener('online', handleNetwork);
+    return () => {
+      window.removeEventListener('offline', handleNetwork);
+      window.removeEventListener('online', handleNetwork);
+    };
+  }, []);
 
   useEffect(() => {
     if (!userId) return;
@@ -48,12 +59,32 @@ export function useLiveEvents(userId: string | undefined) {
     const eventIdsKey = `karaoke:seen-event-ids:${userId}`;
     const seen = readSeenEventIds(eventIdsKey);
     const controller = new AbortController();
+    let streamController: AbortController | undefined;
+    let resumeReconnect: (() => void) | undefined;
     let attempt = 0;
     let stopped = false;
     let acknowledgeTimer: ReturnType<typeof setTimeout> | undefined;
     let resynchronizedTimer: ReturnType<typeof setTimeout> | undefined;
     let acknowledged = '0';
     let cursor: string | undefined;
+
+    const handleOffline = () => {
+      if (resynchronizedTimer) clearTimeout(resynchronizedTimer);
+      setState('offline');
+      streamController?.abort();
+    };
+    const handleOnline = () => resumeReconnect?.();
+    const waitToReconnect = (delay: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(() => resumeReconnect?.(), delay);
+        resumeReconnect = () => {
+          clearTimeout(timer);
+          resumeReconnect = undefined;
+          resolve();
+        };
+      });
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
 
     const acknowledge = () => {
       if (
@@ -117,12 +148,18 @@ export function useLiveEvents(userId: string | undefined) {
 
     const connect = async (): Promise<void> => {
       while (!stopped) {
+        if (!navigator.onLine) {
+          setState('offline');
+          await waitToReconnect(10_000);
+          continue;
+        }
         try {
           setState(attempt ? 'reconnecting' : 'synchronizing');
+          streamController = new AbortController();
           if (cursor === undefined) {
             const bootstrap = requireData(
               await api.GET('/operations/bootstrap', {
-                signal: controller.signal,
+                signal: streamController.signal,
               }),
             );
             cursor = bootstrap.lastEventSequence;
@@ -139,7 +176,7 @@ export function useLiveEvents(userId: string | undefined) {
           const response = await fetch(`${apiBaseUrl}/events/stream`, {
             credentials: 'include',
             headers: { Accept: 'text/event-stream', 'Last-Event-ID': cursor },
-            signal: controller.signal,
+            signal: streamController.signal,
           });
           if (response.status === 401) {
             notifyAuthRequired();
@@ -175,14 +212,14 @@ export function useLiveEvents(userId: string | undefined) {
           }
           if (!stopped) throw new Error('SSE connection ended');
         } catch (error) {
-          if (stopped || (error instanceof DOMException && error.name === 'AbortError')) return;
+          if (stopped) return;
           if (problemCode(error) === 'AUTH_REQUIRED') return;
           if (resynchronizedTimer) clearTimeout(resynchronizedTimer);
           attempt += 1;
           setState(navigator.onLine ? 'reconnecting' : 'offline');
           const baseDelay = Math.min(10_000, 500 * 2 ** Math.min(attempt, 4));
           const delay = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
-          await new Promise((resolve) => setTimeout(resolve, delay));
+          await waitToReconnect(delay);
         }
       }
     };
@@ -191,10 +228,14 @@ export function useLiveEvents(userId: string | undefined) {
     return () => {
       stopped = true;
       controller.abort();
+      streamController?.abort();
+      resumeReconnect?.();
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
       if (acknowledgeTimer) clearTimeout(acknowledgeTimer);
       if (resynchronizedTimer) clearTimeout(resynchronizedTimer);
     };
   }, [queryClient, userId]);
 
-  return state;
+  return online ? streamState : 'offline';
 }

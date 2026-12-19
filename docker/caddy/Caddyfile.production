@@ -1,0 +1,23 @@
+{$KARAOKE_COUNTER_HOST} {
+	@events path /api/v1/events/stream
+	handle @events {
+		reverse_proxy api:3001 {
+			flush_interval -1
+		}
+	}
+
+	@internalApi path /api/v1/*
+	handle @internalApi {
+		reverse_proxy api:3001
+	}
+
+	@nonCounter path /api /api/* /docs /docs/*
+	handle @nonCounter {
+		respond 404
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy counter-web:80
+	}
+}

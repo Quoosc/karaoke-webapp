@@ -1,7 +1,7 @@
 import type { components } from '@karaoke/api-client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import {
   Button,
@@ -14,11 +14,22 @@ import {
   Money,
   PageHeader,
   StatusChip,
+  TableScroll,
 } from '../components/ui';
 import { useCommandIntent } from '../hooks/use-command-intent';
-import { api, commandHeaders, problemMessage, requireData, requireOk } from '../lib/api';
+import { listAllProducts } from '../lib/products';
 import {
+  api,
+  commandHeaders,
+  problemCode,
+  problemMessage,
+  requireData,
+  requireOk,
+} from '../lib/api';
+import {
+  formatBusinessDate,
   formatDateTime,
+  formatExact,
   formatMoney,
   inventoryLocationLabel,
   inventoryMovementLabel,
@@ -78,74 +89,100 @@ export function OwnerDashboardPage() {
     (user) => user.role === 'CASHIER' && (!user.active || Boolean(user.lockedAt)),
   ).length;
   return (
-    <>
+    <div className="owner-dashboard">
       <PageHeader
-        eyebrow="Tổng quan Owner"
         title="Trung tâm giám sát"
         description={`Dữ liệu máy chủ ${formatDateTime(bootstrap.data.serverTime)}`}
+        actions={
+          <>
+            <Link className="button button-secondary" to="/owner/operations">
+              Giám sát vận hành
+            </Link>
+            <Link className="button button-primary" to="/owner/reports">
+              Xem báo cáo
+            </Link>
+          </>
+        }
       />
+      <p className="mb-2 text-sm text-(--muted)">
+        Ngày kinh doanh:{' '}
+        <strong className="text-counter-ink">
+          {formatBusinessDate(bootstrap.data.currentShift?.businessDate)}
+        </strong>
+      </p>
       <div className="metric-grid dashboard-metrics">
-        <Card onClick={() => navigate('/owner/operations')}>
-          <span>Đang hát</span>
+        <Link className="card" to="/owner/operations">
           <strong>{roomCounts.IN_USE ?? 0}</strong>
-          <small>phòng</small>
-        </Card>
-        <Card onClick={() => navigate('/owner/operations')}>
-          <span>Phòng trống</span>
+          <span>Đang hát</span>
+        </Link>
+        <Link className="card" to="/owner/operations">
           <strong>{roomCounts.AVAILABLE ?? 0}</strong>
-          <small>phòng</small>
-        </Card>
-        <Card onClick={() => navigate('/owner/operations')}>
-          <span>Đang dọn</span>
+          <span>Phòng trống</span>
+        </Link>
+        <Link className="card" to="/owner/operations">
           <strong>{roomCounts.CLEANING ?? 0}</strong>
-          <small>phòng</small>
-        </Card>
-        <Card onClick={() => navigate('/owner/rooms')}>
-          <span>Bảo trì</span>
+          <span>Đang dọn</span>
+        </Link>
+        <Link className="card" to="/owner/rooms">
           <strong>{roomCounts.MAINTENANCE ?? 0}</strong>
-          <small>phòng</small>
-        </Card>
+          <span>Bảo trì</span>
+        </Link>
       </div>
+      <section className="metric-grid owner-revenue-metrics" aria-label="Doanh thu kỳ hiện tại">
+        <Card>
+          <span>Tổng doanh thu</span>
+          <Money value={revenue.data.totalRevenueVnd} />
+        </Card>
+        <Card>
+          <span>Tiền mặt</span>
+          <Money value={revenue.data.cashRevenueVnd} />
+        </Card>
+        <Card>
+          <span>Chuyển khoản</span>
+          <Money value={revenue.data.transferRevenueVnd} />
+        </Card>
+        <Card>
+          <span>Hóa đơn đã thu</span>
+          <strong>{revenue.data.invoiceCount}</strong>
+        </Card>
+      </section>
       <div className="dashboard-layout">
         <Card className="detail-card">
-          <p className="eyebrow">Doanh thu kỳ hiện tại</p>
-          <h2>{formatMoney(revenue.data.totalRevenueVnd)}</h2>
-          <div className="split-metrics">
-            <div>
-              <span>Tiền mặt</span>
-              <strong>{formatMoney(revenue.data.cashRevenueVnd)}</strong>
-            </div>
-            <div>
-              <span>Chuyển khoản</span>
-              <strong>{formatMoney(revenue.data.transferRevenueVnd)}</strong>
-            </div>
-            <div>
-              <span>Hóa đơn</span>
-              <strong>{revenue.data.invoiceCount}</strong>
-            </div>
-          </div>
-          <Button className="button-secondary" onClick={() => navigate('/owner/reports')}>
-            Mở báo cáo
-          </Button>
+          <h2>Ca vận hành</h2>
+          {bootstrap.data.currentShift ? (
+            <>
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <StatusChip state="open">Đang mở</StatusChip>
+                <strong>Ca #{bootstrap.data.currentShift.shiftNo}</strong>
+              </div>
+              <dl className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-y border-counter-hairline py-2.5 text-sm">
+                <dt>Giờ mở</dt>
+                <dd>{formatDateTime(bootstrap.data.currentShift.openedAt)}</dd>
+                <dt>Ngày kinh doanh</dt>
+                <dd>{formatBusinessDate(bootstrap.data.currentShift.businessDate)}</dd>
+                <dt>Tiền đầu ca</dt>
+                <dd>
+                  <Money value={bootstrap.data.currentShift.openingCashVnd} />
+                </dd>
+              </dl>
+              <Link
+                className="button button-secondary button-small"
+                to={`/owner/shifts/${bootstrap.data.currentShift.id}`}
+              >
+                Xem chi tiết ca
+              </Link>
+            </>
+          ) : (
+            <>
+              <p>Chưa có ca đang mở.</p>
+              <Link className="button button-secondary button-small" to="/owner/shifts">
+                Xem lịch sử ca
+              </Link>
+            </>
+          )}
         </Card>
         <Card className="detail-card">
-          <p className="eyebrow">Ca vận hành</p>
-          <h2>
-            {bootstrap.data.currentShift
-              ? `Ca #${bootstrap.data.currentShift.shiftNo}`
-              : 'Chưa mở ca'}
-          </h2>
-          <p>
-            {bootstrap.data.currentShift
-              ? `Ngày kinh doanh ${bootstrap.data.currentShift.businessDate}`
-              : 'Owner không bị yêu cầu mở ca và không thực hiện thao tác Thu ngân.'}
-          </p>
-          <Button className="button-secondary" onClick={() => navigate('/owner/shifts')}>
-            Xem lịch sử ca
-          </Button>
-        </Card>
-        <Card className="detail-card">
-          <p className="eyebrow">Cảnh báo có căn cứ</p>
+          <h2>Cảnh báo quản lý</h2>
           <div className="split-metrics">
             <div>
               <span>Chờ thanh toán</span>
@@ -161,8 +198,8 @@ export function OwnerDashboardPage() {
             </div>
           </div>
         </Card>
-        <Card className="detail-card">
-          <p className="eyebrow">Hoạt động gần đây</p>
+        <Card className="detail-card sm:col-span-full">
+          <h2>Hoạt động gần đây</h2>
           <div className="compact-list">
             {(audit.data.data ?? []).map((entry) => (
               <div key={entry.id}>
@@ -176,7 +213,7 @@ export function OwnerDashboardPage() {
           </Button>
         </Card>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -235,7 +272,7 @@ export function OwnerShiftsPage() {
         />
       </div>
       <Card className="table-card">
-        <div className="data-table-wrap">
+        <TableScroll label="Lịch sử ca">
           <table className="data-table">
             <thead>
               <tr>
@@ -273,7 +310,7 @@ export function OwnerShiftsPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
       <div className="page-actions">
         <Button
@@ -386,7 +423,7 @@ export function OwnerStaffPage() {
       />
       {notice ? <div className="form-alert page-alert">{notice}</div> : null}
       <Card className="table-card">
-        <div className="data-table-wrap">
+        <TableScroll label="Nhân viên">
           <table className="data-table">
             <thead>
               <tr>
@@ -439,7 +476,7 @@ export function OwnerStaffPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
       <Modal
         open={open}
@@ -539,8 +576,7 @@ export function OwnerRoomsPage() {
   });
   const products = useQuery({
     queryKey: ['products', 'room-defaults'],
-    queryFn: async () =>
-      requireData(await api.GET('/products', { params: { query: { active: true, limit: 100 } } })),
+    queryFn: ({ signal }) => listAllProducts({ active: true }, signal),
   });
   const save = async () => {
     try {
@@ -658,6 +694,17 @@ export function OwnerRoomsPage() {
       ],
     });
   };
+  const moveDefault = (index: number, offset: -1 | 1) => {
+    setForm((current) => {
+      const target = index + offset;
+      const entry = current.defaults[index];
+      if (!entry || target < 0 || target >= current.defaults.length) return current;
+      const defaults = [...current.defaults];
+      defaults.splice(index, 1);
+      defaults.splice(target, 0, entry);
+      return { ...current, defaults };
+    });
+  };
   if (query.isPending || products.isPending) return <LoadingState />;
   if (query.error || products.error)
     return <ErrorState message={problemMessage(query.error ?? products.error)} />;
@@ -773,48 +820,83 @@ export function OwnerRoomsPage() {
                 </option>
               ))}
             </select>
-            <Button className="button-secondary" type="button" onClick={addDefault}>
+            <Button
+              className="button-secondary"
+              type="button"
+              onClick={addDefault}
+              disabled={commands.isPending || !defaultProductId}
+            >
               Thêm
             </Button>
           </div>
         </Field>
-        <div className="compact-list">
-          {form.defaults.map((row) => (
-            <div key={row.productId}>
-              <span>
-                {products.data?.data?.find((product) => product.id === row.productId)?.name ??
-                  row.productId}
-              </span>
-              <input
-                className="input"
-                inputMode="numeric"
-                value={row.quantity}
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    defaults: form.defaults.map((item) =>
-                      item.productId === row.productId
-                        ? { ...item, quantity: event.target.value }
-                        : item,
-                    ),
-                  })
-                }
-              />
-              <Button
-                className="button-ghost button-small"
-                type="button"
-                onClick={() =>
-                  setForm({
-                    ...form,
-                    defaults: form.defaults.filter((item) => item.productId !== row.productId),
-                  })
-                }
+        <ol className="my-3 grid gap-2" aria-label="Thứ tự sản phẩm mặc định">
+          {form.defaults.map((row, index) => {
+            const name =
+              products.data?.data?.find((product) => product.id === row.productId)?.name ??
+              'Sản phẩm';
+            return (
+              <li
+                key={row.productId}
+                className="grid items-center gap-2 rounded-lg border border-[var(--line)] p-2 sm:grid-cols-[minmax(0,1fr)_5rem_auto]"
               >
-                Bỏ
-              </Button>
-            </div>
-          ))}
-        </div>
+                <span className="wrap-anywhere">
+                  <span className="mr-2 tabular-nums text-[var(--muted)]">{index + 1}.</span>
+                  {name}
+                </span>
+                <input
+                  className="input"
+                  inputMode="numeric"
+                  aria-label={`Số lượng ${name}`}
+                  value={row.quantity}
+                  disabled={commands.isPending}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      defaults: form.defaults.map((item) =>
+                        item.productId === row.productId
+                          ? { ...item, quantity: event.target.value }
+                          : item,
+                      ),
+                    })
+                  }
+                />
+                <div className="flex flex-wrap gap-1">
+                  <Button
+                    className="button-secondary button-small"
+                    onClick={() => moveDefault(index, -1)}
+                    disabled={commands.isPending || index === 0}
+                    aria-label={`Đưa ${name} lên`}
+                  >
+                    Lên
+                  </Button>
+                  <Button
+                    className="button-secondary button-small"
+                    onClick={() => moveDefault(index, 1)}
+                    disabled={commands.isPending || index === form.defaults.length - 1}
+                    aria-label={`Đưa ${name} xuống`}
+                  >
+                    Xuống
+                  </Button>
+                  <Button
+                    className="button-ghost button-small"
+                    type="button"
+                    disabled={commands.isPending}
+                    aria-label={`Bỏ ${name} khỏi danh sách mặc định`}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        defaults: form.defaults.filter((item) => item.productId !== row.productId),
+                      })
+                    }
+                  >
+                    Bỏ
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
         {notice ? <div className="form-alert">{notice}</div> : null}
       </Modal>
     </>
@@ -828,6 +910,12 @@ export function OwnerCatalogPage() {
   const [modal, setModal] = useState<'product' | 'category' | 'unit' | null>(null);
   const [notice, setNotice] = useState('');
   const [categoryName, setCategoryName] = useState('');
+  const [caseUnitId, setCaseUnitId] = useState('');
+  const [caseSize, setCaseSize] = useState('');
+  const [repacking, setRepacking] = useState<components['schemas']['Product'] | null>(null);
+  const [newSize, setNewSize] = useState('');
+  const [pricing, setPricing] = useState<components['schemas']['Product'] | null>(null);
+  const [newPrice, setNewPrice] = useState('');
   const [unit, setUnit] = useState({ code: '', name: '' });
   const [product, setProduct] = useState({
     sku: '',
@@ -837,6 +925,7 @@ export function OwnerCatalogPage() {
     salePricePerBaseUnitVnd: '0',
     stockPolicy: 'NOT_TRACKED' as components['schemas']['StockPolicy'],
   });
+  const beer = product.stockPolicy === 'BEER_SEALED_CASE';
   const categories = useQuery({
     queryKey: ['categories'],
     queryFn: async () => requireData(await api.GET('/categories')),
@@ -847,8 +936,7 @@ export function OwnerCatalogPage() {
   });
   const products = useQuery({
     queryKey: ['products', 'owner'],
-    queryFn: async () =>
-      requireData(await api.GET('/products', { params: { query: { limit: 100 } } })),
+    queryFn: ({ signal }) => listAllProducts({}, signal),
   });
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['categories'] });
@@ -885,10 +973,22 @@ export function OwnerCatalogPage() {
                   unitId: product.baseUnitId,
                   factorToBase: '1',
                   base: true,
-                  canAllocateToRoom: true,
+                  canAllocateToRoom: !beer,
                   sealedPackage: false,
                   active: true,
                 },
+                ...(beer
+                  ? [
+                      {
+                        unitId: caseUnitId,
+                        factorToBase: caseSize,
+                        base: false,
+                        canAllocateToRoom: true,
+                        sealedPackage: true,
+                        active: true,
+                      },
+                    ]
+                  : []),
               ],
             },
           }),
@@ -936,38 +1036,58 @@ export function OwnerCatalogPage() {
       setNotice(problemMessage(error));
     }
   };
-  const toggleProduct = async (row: components['schemas']['Product']) => {
+  const updateProduct = async (
+    row: components['schemas']['Product'],
+    change: { active: boolean } | { size: string } | { price: string },
+  ) => {
+    const size = 'size' in change ? change.size : undefined;
     try {
-      await commands.execute(`toggle-product:${row.id}:${!row.active}`, async (idempotencyKey) =>
-        requireData(
-          await api.PATCH('/products/{productId}', {
-            params: {
-              path: { productId: row.id },
-              header: commandHeaders({ idempotent: true, idempotencyKey, version: row.version }),
-            },
-            body: {
-              sku: row.sku,
-              name: row.name,
-              categoryId: row.categoryId,
-              baseUnitId: row.baseUnitId,
-              salePricePerBaseUnitVnd: row.salePricePerBaseUnitVnd,
-              stockPolicy: row.stockPolicy,
-              active: !row.active,
-              units: row.units.map((item) => ({
-                unitId: item.unitId,
-                factorToBase: item.factorToBase,
-                base: item.base,
-                canAllocateToRoom: item.canAllocateToRoom,
-                sealedPackage: item.sealedPackage,
-                active: item.active,
-              })),
-            },
-          }),
-        ),
+      await commands.execute(
+        `product:${row.id}:${row.version}:${JSON.stringify(change)}`,
+        async (idempotencyKey) =>
+          requireData(
+            await api.PATCH('/products/{productId}', {
+              params: {
+                path: { productId: row.id },
+                header: commandHeaders({ idempotent: true, idempotencyKey, version: row.version }),
+              },
+              body: {
+                sku: row.sku,
+                name: row.name,
+                categoryId: row.categoryId,
+                baseUnitId: row.baseUnitId,
+                salePricePerBaseUnitVnd:
+                  'price' in change ? change.price : row.salePricePerBaseUnitVnd,
+                stockPolicy: row.stockPolicy,
+                active: 'active' in change ? change.active : row.active,
+                units: row.units.map((item) => ({
+                  unitId: item.unitId,
+                  factorToBase:
+                    size && item.active && item.sealedPackage ? size : item.factorToBase,
+                  base: item.base,
+                  canAllocateToRoom: item.canAllocateToRoom,
+                  sealedPackage: item.sealedPackage,
+                  active: item.active,
+                })),
+              },
+            }),
+          ),
       );
+      setRepacking(null);
+      setPricing(null);
+      setNotice('');
       invalidate();
     } catch (error) {
-      setNotice(problemMessage(error));
+      if (problemCode(error) === 'VERSION_MISMATCH') {
+        setPricing(null);
+        setRepacking(null);
+        invalidate();
+      }
+      setNotice(
+        size && problemCode(error) === 'INVALID_PRODUCT_UNIT'
+          ? 'Không thể đổi quy cách. Kiểm tra số lon và tồn ở kho chính, phòng. Nếu bán song song, hãy tạo mã sản phẩm mới.'
+          : problemMessage(error),
+      );
     }
   };
   if (categories.isPending || units.isPending || products.isPending) return <LoadingState />;
@@ -1001,7 +1121,7 @@ export function OwnerCatalogPage() {
         ))}
       </div>
       <Card className="table-card">
-        <div className="data-table-wrap">
+        <TableScroll label="Danh mục">
           <table className="data-table">
             <thead>
               <tr>
@@ -1044,11 +1164,37 @@ export function OwnerCatalogPage() {
                       <td>
                         <Button
                           className="button-ghost button-small"
-                          onClick={() => void toggleProduct(row)}
+                          onClick={() => void updateProduct(row, { active: !row.active })}
                           disabled={commands.isPending}
                         >
                           {row.active ? 'Tắt' : 'Bật'}
                         </Button>
+                        <Button
+                          className="button-secondary button-small"
+                          disabled={commands.isPending}
+                          onClick={() => {
+                            setNotice('');
+                            setNewPrice(row.salePricePerBaseUnitVnd);
+                            setPricing(row);
+                          }}
+                        >
+                          Sửa giá
+                        </Button>
+                        {row.stockPolicy === 'BEER_SEALED_CASE' && (
+                          <Button
+                            className="button-secondary button-small"
+                            onClick={() => {
+                              setNotice('');
+                              setNewSize(
+                                row.units.find((entry) => entry.active && entry.sealedPackage)
+                                  ?.factorToBase ?? '',
+                              );
+                              setRepacking(row);
+                            }}
+                          >
+                            Đổi quy cách
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -1091,7 +1237,7 @@ export function OwnerCatalogPage() {
                     ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
       <Modal
         open={Boolean(modal)}
@@ -1112,7 +1258,14 @@ export function OwnerCatalogPage() {
             <Button
               className="button-primary"
               onClick={() => void create()}
-              disabled={commands.isPending}
+              disabled={
+                commands.isPending ||
+                (modal === 'product' &&
+                  beer &&
+                  (!caseUnitId ||
+                    caseUnitId === product.baseUnitId ||
+                    !/^[1-9][0-9]*$/.test(caseSize)))
+              }
             >
               {commands.isPending ? 'Đang lưu…' : 'Lưu'}
             </Button>
@@ -1219,9 +1372,112 @@ export function OwnerCatalogPage() {
                 ))}
               </select>
             </Field>
+            {beer && (
+              <>
+                <Field label="Đơn vị thùng nguyên">
+                  <select
+                    className="input"
+                    value={caseUnitId}
+                    onChange={(event) => setCaseUnitId(event.target.value)}
+                  >
+                    <option value="">Chọn đơn vị đóng gói</option>
+                    {units.data?.data
+                      ?.filter((row) => row.active && row.id !== product.baseUnitId)
+                      .map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {row.name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+                <Field
+                  label="Số đơn vị cơ sở mỗi thùng"
+                  hint="Dùng mã sản phẩm riêng để bán song song hai quy cách."
+                >
+                  <input
+                    className="input"
+                    inputMode="numeric"
+                    value={caseSize}
+                    onChange={(event) => setCaseSize(event.target.value)}
+                  />
+                </Field>
+              </>
+            )}
           </>
         )}
         {notice ? <div className="form-alert">{notice}</div> : null}
+      </Modal>
+      <Modal
+        open={Boolean(repacking)}
+        title="Đổi quy cách thùng"
+        onClose={() => setRepacking(null)}
+        busy={commands.isPending}
+        footer={
+          <Button
+            className="button-primary"
+            disabled={commands.isPending || !/^[1-9][0-9]*$/.test(newSize)}
+            onClick={() => repacking && void updateProduct(repacking, { size: newSize })}
+          >
+            Lưu quy cách
+          </Button>
+        }
+      >
+        <Field
+          label="Số đơn vị cơ sở mỗi thùng"
+          hint={`${repacking?.sku ?? ''} · Kho chính và phòng phải hết bia quy cách cũ.`}
+        >
+          <input
+            className="input"
+            inputMode="numeric"
+            value={newSize}
+            onChange={(event) => setNewSize(event.target.value)}
+          />
+        </Field>
+        {notice && (
+          <p className="form-alert" role="alert">
+            {notice}
+          </p>
+        )}
+      </Modal>
+      <Modal
+        open={Boolean(pricing)}
+        title="Sửa giá bán"
+        onClose={() => setPricing(null)}
+        busy={commands.isPending}
+        footer={
+          <Button
+            className="button-primary"
+            disabled={
+              commands.isPending ||
+              !/^(0|[1-9][0-9]*)$/.test(newPrice) ||
+              newPrice === pricing?.salePricePerBaseUnitVnd
+            }
+            onClick={() => pricing && void updateProduct(pricing, { price: newPrice })}
+          >
+            Lưu giá
+          </Button>
+        }
+      >
+        <Field
+          label="Giá mới mỗi đơn vị cơ sở (₫)"
+          hint={
+            pricing
+              ? `${pricing.name} · Giá hiện tại ${formatMoney(pricing.salePricePerBaseUnitVnd)}`
+              : undefined
+          }
+        >
+          <input
+            className="input"
+            inputMode="numeric"
+            value={newPrice}
+            onChange={(event) => setNewPrice(event.target.value)}
+          />
+        </Field>
+        {notice && (
+          <p className="form-alert" role="alert">
+            {notice}
+          </p>
+        )}
       </Modal>
     </>
   );
@@ -1254,8 +1510,7 @@ export function OwnerInventoryPage() {
   });
   const products = useQuery({
     queryKey: ['products', 'inventory'],
-    queryFn: async () =>
-      requireData(await api.GET('/products', { params: { query: { active: true, limit: 100 } } })),
+    queryFn: ({ signal }) => listAllProducts({ active: true }, signal),
   });
   const movements = useQuery({
     queryKey: ['inventory', 'movements', movementTypeFilter, movementCursor],
@@ -1382,7 +1637,7 @@ export function OwnerInventoryPage() {
         </label>
       </div>
       <Card className="table-card">
-        <div className="data-table-wrap">
+        <TableScroll label="Sổ biến động kho">
           <table className="data-table">
             <thead>
               <tr>
@@ -1428,7 +1683,7 @@ export function OwnerInventoryPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
       <div className="page-actions">
         <Button
@@ -1768,7 +2023,7 @@ export function OwnerSurchargesPage() {
       />
       {notice ? <div className="form-alert page-alert">{notice}</div> : null}
       <Card className="table-card">
-        <div className="data-table-wrap">
+        <TableScroll label="Quy tắc phụ thu">
           <table className="data-table">
             <thead>
               <tr>
@@ -1809,7 +2064,7 @@ export function OwnerSurchargesPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
       <Modal
         open={open}
@@ -1911,18 +2166,39 @@ export function OwnerReportsPage() {
         }),
       ),
   });
-  if (revenue.isPending || inventory.isPending) return <LoadingState />;
-  if (revenue.error || inventory.error)
-    return <ErrorState message={problemMessage(revenue.error || inventory.error)} />;
   return (
-    <>
+    <div className="owner-dashboard">
       <PageHeader
-        eyebrow="Báo cáo máy chủ"
         title="Doanh thu và tồn kho"
-        description="Frontend không tự tính tổng, phụ thu hoặc làm tròn."
-        actions={
+        description="Doanh thu theo ngày kinh doanh; báo cáo hàng hóa theo đơn vị cơ sở."
+      />
+      <div
+        className="mb-4 grid grid-cols-1 gap-3 rounded-counter border border-counter-hairline bg-white px-4 sm:grid-cols-3"
+        role="group"
+        aria-label="Bộ lọc báo cáo"
+      >
+        <Field label="Từ ngày kinh doanh">
+          <input
+            className="input"
+            type="date"
+            value={fromBusinessDate}
+            onChange={(event) => setFromBusinessDate(event.target.value)}
+            aria-label="Báo cáo từ ngày kinh doanh"
+          />
+        </Field>
+        <Field label="Đến ngày kinh doanh">
+          <input
+            className="input"
+            type="date"
+            min={fromBusinessDate || undefined}
+            value={toBusinessDate}
+            onChange={(event) => setToBusinessDate(event.target.value)}
+            aria-label="Báo cáo đến ngày kinh doanh"
+          />
+        </Field>
+        <Field label="Phương thức thanh toán">
           <select
-            className="input select-compact"
+            className="input"
             value={method}
             onChange={(e) => setMethod(e.target.value as typeof method)}
           >
@@ -1930,78 +2206,132 @@ export function OwnerReportsPage() {
             <option value="CASH">Tiền mặt</option>
             <option value="BANK_TRANSFER">Chuyển khoản</option>
           </select>
-        }
-      />
-      <div className="toolbar-row">
-        <input
-          className="input"
-          type="date"
-          value={fromBusinessDate}
-          onChange={(event) => setFromBusinessDate(event.target.value)}
-          aria-label="Báo cáo từ ngày kinh doanh"
-        />
-        <input
-          className="input"
-          type="date"
-          min={fromBusinessDate || undefined}
-          value={toBusinessDate}
-          onChange={(event) => setToBusinessDate(event.target.value)}
-          aria-label="Báo cáo đến ngày kinh doanh"
-        />
+        </Field>
       </div>
-      <div className="metric-grid">
-        <Card>
-          <span>Tổng doanh thu</span>
-          <Money value={revenue.data.totalRevenueVnd} />
-        </Card>
-        <Card>
-          <span>Tiền phòng raw</span>
-          <strong>{revenue.data.roomRevenueRawVnd}</strong>
-        </Card>
-        <Card>
-          <span>Tiền hàng raw</span>
-          <strong>{revenue.data.itemRevenueRawVnd}</strong>
-        </Card>
-        <Card>
-          <span>Hóa đơn</span>
-          <strong>{revenue.data.invoiceCount}</strong>
-        </Card>
-      </div>
-      <Card className="table-card">
-        <div className="detail-card-heading">
-          <div>
-            <p className="eyebrow">Top selling</p>
-            <h2>Sản phẩm bán chạy</h2>
+      {revenue.isPending || inventory.isPending ? <LoadingState label="Đang tải báo cáo…" /> : null}
+      {revenue.error || inventory.error ? (
+        <ErrorState
+          message={problemMessage(revenue.error || inventory.error)}
+          retry={() => {
+            void revenue.refetch();
+            void inventory.refetch();
+          }}
+        />
+      ) : null}
+      {revenue.data && !revenue.error ? (
+        <>
+          <div className="metric-grid owner-revenue-metrics">
+            <Card>
+              <span>Tổng doanh thu</span>
+              <Money value={revenue.data.totalRevenueVnd} />
+            </Card>
+            <Card>
+              <span>Tiền phòng trước làm tròn</span>
+              <Money value={revenue.data.roomRevenueRawVnd} />
+            </Card>
+            <Card>
+              <span>Tiền hàng trước làm tròn</span>
+              <Money value={revenue.data.itemRevenueRawVnd} />
+            </Card>
+            <Card>
+              <span>Hóa đơn</span>
+              <strong>{revenue.data.invoiceCount}</strong>
+            </Card>
           </div>
-        </div>
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Sản phẩm</th>
-                <th>Đã bán</th>
-                <th>Stocktake net</th>
-                <th>Kho chính</th>
-                <th>Tại phòng</th>
-              </tr>
-            </thead>
-            <tbody>
-              {inventory.data.topSellingProducts.map((row) => (
-                <tr key={row.productId}>
-                  <td>
-                    <strong>{row.productName}</strong>
-                  </td>
-                  <td>{row.soldBaseUnits}</td>
-                  <td>{row.stocktakeNetBaseUnits}</td>
-                  <td>{row.mainStockBaseUnits}</td>
-                  <td>{row.roomAllocatedBaseUnits}</td>
+          <Card className="table-card mb-4">
+            <div className="detail-card-heading">
+              <div>
+                <h2>Doanh thu theo ngày</h2>
+                <p className="page-description">
+                  {formatBusinessDate(revenue.data.fromBusinessDate)} –{' '}
+                  {formatBusinessDate(revenue.data.toBusinessDate)}
+                </p>
+              </div>
+            </div>
+            {revenue.data.byBusinessDate.length ? (
+              <TableScroll label="Doanh thu theo ngày kinh doanh">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Ngày kinh doanh</th>
+                      <th scope="col">Doanh thu</th>
+                      <th scope="col">Hóa đơn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {revenue.data.byBusinessDate.map((row) => (
+                      <tr key={row.businessDate}>
+                        <th scope="row">
+                          <time dateTime={row.businessDate}>
+                            {formatBusinessDate(row.businessDate)}
+                          </time>
+                        </th>
+                        <td>
+                          <Money value={row.totalRevenueVnd} />
+                        </td>
+                        <td>{row.invoiceCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableScroll>
+            ) : (
+              <EmptyState
+                title="Không có hóa đơn trong kỳ này"
+                detail="Đổi kỳ báo cáo hoặc chọn mọi phương thức thanh toán."
+              />
+            )}
+          </Card>
+        </>
+      ) : null}
+      {inventory.data && !inventory.error ? (
+        <Card className="table-card">
+          <div className="detail-card-heading">
+            <div>
+              <h2>Sản phẩm bán chạy</h2>
+              <p className="page-description">
+                Tính theo khoảng ngày, gồm mọi phương thức thanh toán.
+              </p>
+            </div>
+          </div>
+          <TableScroll label="Báo cáo hàng hóa">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Sản phẩm</th>
+                  <th>Đơn vị cơ sở</th>
+                  <th>Đã bán</th>
+                  <th>Chênh lệch kiểm kê</th>
+                  <th>Kho chính</th>
+                  <th>Kho lẻ</th>
+                  <th>Tại phòng</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-    </>
+              </thead>
+              <tbody>
+                {inventory.data.topSellingProducts.map((row) => (
+                  <tr key={row.productId}>
+                    <td>
+                      <strong>{row.productName}</strong>
+                    </td>
+                    <td>{row.baseUnitName}</td>
+                    <td>{formatExact(row.soldBaseUnits)}</td>
+                    <td>{formatExact(row.stocktakeNetBaseUnits)}</td>
+                    <td>{formatExact(row.mainStockBaseUnits)}</td>
+                    <td>{formatExact(row.looseStockBaseUnits)}</td>
+                    <td>{formatExact(row.roomAllocatedBaseUnits)}</td>
+                  </tr>
+                ))}
+                {inventory.data.topSellingProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7}>Chưa có sản phẩm đã bán trong kỳ này.</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </TableScroll>
+        </Card>
+      ) : null}
+    </div>
   );
 }
 

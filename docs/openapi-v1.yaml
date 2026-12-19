@@ -484,6 +484,8 @@ paths:
                 $ref: '#/components/schemas/Shift'
         '409':
           $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/VersionMismatch'
         '422':
           $ref: '#/components/responses/ValidationFailed'
   /shifts/{shiftId}:
@@ -787,6 +789,7 @@ paths:
       x-roles:
         - CASHIER
       summary: Set Session Item Quantity
+      description: Address a line in the billing group through its active root session. Inventory movements retain the session that originally received the line.
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - $ref: '#/components/parameters/ItemId'
@@ -1323,6 +1326,7 @@ paths:
         - Catalog
       operationId: updateProduct
       summary: Update Product
+      description: A beer product keeps its sealed package unit, factor, base unit and stock policy while its main stock or room allocations are positive. A second package size in concurrent use requires a separate product code. Conflicting edits return 422 INVALID_PRODUCT_UNIT.
       x-roles:
         - OWNER
       parameters:
@@ -2279,6 +2283,8 @@ components:
       additionalProperties: false
       required:
         - shiftId
+        - previewToken
+        - openingCashVnd
         - cashInvoiceCount
         - cashRevenueVnd
         - transferInvoiceCount
@@ -2287,6 +2293,10 @@ components:
         - theoreticalCashVnd
         - blockers
       properties:
+        previewToken:
+          $ref: '#/components/schemas/ShiftPreviewToken'
+        openingCashVnd:
+          $ref: '#/components/schemas/MoneyVnd'
         shiftId:
           $ref: '#/components/schemas/Uuid'
         cashInvoiceCount:
@@ -2326,12 +2336,19 @@ components:
                   - string
                   - 'null'
                 format: uuid
+    ShiftPreviewToken:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque validator for the shift and reconciliation figures shown by previewShiftClose.
     CloseShiftRequest:
       type: object
       additionalProperties: false
       required:
         - actualCashVnd
       properties:
+        previewToken:
+          $ref: '#/components/schemas/ShiftPreviewToken'
+          description: When supplied, a stale preview fails with HTTP 412 VERSION_MISMATCH. Legacy callers may omit it.
         actualCashVnd:
           $ref: '#/components/schemas/MoneyVnd'
     Room:

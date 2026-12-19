@@ -5,6 +5,7 @@ import { ConflictException, HttpStatus, Injectable, NotFoundException } from '@n
 import { AuditService } from '../../common/database/audit.service';
 import { CommandService } from '../../common/database/command.service';
 import { isUniqueViolation } from '../../common/database/database-errors';
+import { LockService } from '../../common/database/lock.service';
 import { DomainException } from '../../common/http/domain.exception';
 import { pageResult, requireCursor } from '../../common/http/query.dto';
 import { PrismaService } from '../../database/prisma.service';
@@ -57,6 +58,7 @@ const productView = (value: ProductWithUnits) => ({
 @Injectable()
 export class CatalogService {
   constructor(
+    private readonly locks: LockService,
     private readonly prisma: PrismaService,
     private readonly commands: CommandService,
     private readonly audit: AuditService,
@@ -233,9 +235,48 @@ export class CatalogService {
       responseStatus: id ? 200 : 201,
       operation: async (tx, requestId) => {
         try {
-          const before = id ? await tx.product.findUnique({ where: { id } }) : null;
+          if (id) await this.locks.lockUuidRows(tx, 'products', [id]);
+          const before = id
+            ? await tx.product.findUnique({
+                where: { id },
+                include: { units: { where: { isActive: true, isSealedPackage: true } } },
+              })
+            : null;
           if (id && !before) throw new NotFoundException('Product not found');
           if (before && before.version !== version) this.stale('Product');
+          if (
+            before &&
+            (before.stockPolicy === 'BEER_SEALED_CASE' || body.stockPolicy === 'BEER_SEALED_CASE')
+          ) {
+            const previous = before.units[0];
+            const next = body.units.find((unit) => unit.active && unit.sealedPackage);
+            const changed =
+              before.stockPolicy !== body.stockPolicy ||
+              before.baseUnitId !== body.baseUnitId ||
+              previous?.unitId !== next?.unitId ||
+              previous?.factorToBase.toString() !== next?.factorToBase;
+            if (
+              changed &&
+              ((await tx.stockBalance.findFirst({
+                where: {
+                  productId: before.id,
+                  location: 'MAIN_STOCK',
+                  quantityBaseUnits: { gt: 0n },
+                },
+                select: { productId: true },
+              })) ||
+                (await tx.sessionStockBalance.findFirst({
+                  where: { productId: before.id, quantityBaseUnits: { gt: 0n } },
+                  select: { productId: true },
+                })))
+            ) {
+              throw new DomainException(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                'INVALID_PRODUCT_UNIT',
+                'Giữ quy cách hiện tại khi kho chính hoặc phòng còn bia. Tạo mã sản phẩm mới để dùng song song.',
+              );
+            }
+          }
           const productId = id ?? randomUUID();
           if (id) {
             await tx.product.update({
@@ -295,6 +336,37 @@ export class CatalogService {
             where: { id: productId },
             include: { units: { include: { unit: true }, orderBy: { createdAt: 'asc' } } },
           });
+          const oldPack = before?.stockPolicy === 'BEER_SEALED_CASE' ? before.units[0] : undefined;
+          const newPack =
+            value.stockPolicy === 'BEER_SEALED_CASE'
+              ? value.units.find((unit) => unit.isActive && unit.isSealedPackage)
+              : undefined;
+          if (
+            oldPack &&
+            newPack &&
+            (oldPack.id !== newPack.id || oldPack.factorToBase !== newPack.factorToBase)
+          ) {
+            // Room defaults are configured in display units. Keep the configured number of cases.
+            const defaults = await tx.roomDefaultProduct.findMany({
+              where: { productId, displayProductUnitId: oldPack.id },
+            });
+            for (const row of defaults) {
+              if (row.quantityBaseUnits % oldPack.factorToBase !== 0n)
+                throw new DomainException(
+                  HttpStatus.UNPROCESSABLE_ENTITY,
+                  'INVALID_PRODUCT_UNIT',
+                  'Room default is not an exact number of sealed cases',
+                );
+              await tx.roomDefaultProduct.update({
+                where: { roomId_productId: { roomId: row.roomId, productId } },
+                data: {
+                  displayProductUnitId: newPack.id,
+                  quantityBaseUnits:
+                    (row.quantityBaseUnits / oldPack.factorToBase) * newPack.factorToBase,
+                },
+              });
+            }
+          }
           const result = productView(value);
           await this.audit.append(tx, {
             action: id ? 'PRODUCT_UPDATED' : 'PRODUCT_CREATED',
@@ -328,6 +400,16 @@ export class CatalogService {
         HttpStatus.UNPROCESSABLE_ENTITY,
         'INVALID_PRODUCT_UNIT',
         'Product units must be unique',
+      );
+    }
+    if (
+      body.stockPolicy === 'BEER_SEALED_CASE' &&
+      body.units.filter((entry) => entry.active && entry.sealedPackage).length !== 1
+    ) {
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'INVALID_PRODUCT_UNIT',
+        'Beer requires exactly one active sealed case unit',
       );
     }
   }

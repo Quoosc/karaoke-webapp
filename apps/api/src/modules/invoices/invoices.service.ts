@@ -18,6 +18,7 @@ import {
   ShiftStatus,
 } from '../../generated/prisma/client';
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
+import { billedMinutes, rawMoney, roomLineSnapshot } from '../billing/billing-money';
 import { BillingService } from '../billing/billing.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { invoiceView } from './invoice.mapper';
@@ -191,13 +192,8 @@ export class InvoicesService {
         let sequenceNo = 1;
         for (const segment of segments) {
           const endedAt = segment.endedAt ?? root.checkoutTime;
-          const minutes = Math.max(
-            1,
-            Math.ceil((endedAt.getTime() - segment.startedAt.getTime()) / 60_000),
-          );
-          const amount = new Prisma.Decimal(segment.hourlyRateVndSnapshot.toString())
-            .mul(minutes)
-            .div(60);
+          const minutes = billedMinutes(segment.startedAt, endedAt);
+          const amount = roomLineSnapshot(segment.hourlyRateVndSnapshot, minutes);
           await tx.invoiceRoomLine.create({
             data: {
               id: randomUUID(),
@@ -245,9 +241,7 @@ export class InvoicesService {
               baseUnitNameSnapshot: item.baseUnitNameSnapshot,
               quantityBaseUnits: item.quantityBaseUnits,
               unitPriceVndSnapshot: item.unitPriceVndSnapshot,
-              lineAmountRawVnd: new Prisma.Decimal(item.unitPriceVndSnapshot.toString()).mul(
-                item.quantityBaseUnits.toString(),
-              ),
+              lineAmountRawVnd: rawMoney(item.unitPriceVndSnapshot * item.quantityBaseUnits, 1n),
             },
           });
           await this.inventory.sellSessionStock(tx, {

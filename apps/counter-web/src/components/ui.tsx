@@ -2,14 +2,17 @@ import {
   useEffect,
   useId,
   useRef,
-  type ButtonHTMLAttributes,
+  type ComponentPropsWithRef,
   type DialogHTMLAttributes,
   type HTMLAttributes,
   type ReactNode,
+  type RefObject,
 } from 'react';
 
-export function Button({ className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button className={`button ${className}`} {...props} />;
+import { formatMoney } from '../lib/format';
+
+export function Button({ className = '', ...props }: ComponentPropsWithRef<'button'>) {
+  return <button type="button" className={`button ${className}`} {...props} />;
 }
 
 export function Card({ className = '', children, ...props }: HTMLAttributes<HTMLElement>) {
@@ -17,6 +20,14 @@ export function Card({ className = '', children, ...props }: HTMLAttributes<HTML
     <section className={`card ${className}`} {...props}>
       {children}
     </section>
+  );
+}
+
+export function TableScroll({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="data-table-wrap" role="region" aria-label={label} tabIndex={0}>
+      {children}
+    </div>
   );
 }
 
@@ -32,13 +43,13 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="page-header">
-      <div>
+    <header className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between print:mb-4">
+      <div className="min-w-0 max-w-3xl">
         {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
         <h1>{title}</h1>
         {description ? <p className="page-description">{description}</p> : null}
       </div>
-      {actions ? <div className="page-actions">{actions}</div> : null}
+      {actions ? <div className="page-actions flex-wrap print:hidden">{actions}</div> : null}
     </header>
   );
 }
@@ -47,10 +58,22 @@ export function StatusChip({ state, children }: { state: string; children: React
   return <span className={`status-chip status-${state.toLowerCase()}`}>{children}</span>;
 }
 
+export function SuccessNotice({ children }: { children: ReactNode }) {
+  return (
+    <div role="status" aria-live="polite" aria-atomic="true">
+      {children ? (
+        <p className="mb-2.5 flex items-center gap-2 rounded-counter-control border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 [&>svg]:shrink-0">
+          {children}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function LoadingState({ label = 'Đang tải dữ liệu…' }: { label?: string }) {
   return (
     <div className="state-panel" role="status">
-      <span className="spinner" />
+      <span className="spinner motion-reduce:animate-none" aria-hidden="true" />
       <p>{label}</p>
     </div>
   );
@@ -59,7 +82,6 @@ export function LoadingState({ label = 'Đang tải dữ liệu…' }: { label?:
 export function EmptyState({ title, detail }: { title: string; detail?: string }) {
   return (
     <div className="state-panel empty-state">
-      <span className="state-icon">◇</span>
       <strong>{title}</strong>
       {detail ? <p>{detail}</p> : null}
     </div>
@@ -69,7 +91,9 @@ export function EmptyState({ title, detail }: { title: string; detail?: string }
 export function ErrorState({ message, retry }: { message: string; retry?: () => void }) {
   return (
     <div className="state-panel error-state" role="alert">
-      <span className="state-icon">!</span>
+      <span className="state-icon" aria-hidden="true">
+        !
+      </span>
       <strong>Không thể tải dữ liệu</strong>
       <p>{message}</p>
       {retry ? (
@@ -113,6 +137,8 @@ export function Modal({
   footer,
   onClose,
   busy = false,
+  className = '',
+  returnFocusRef,
   ...props
 }: DialogHTMLAttributes<HTMLDialogElement> & {
   title: string;
@@ -120,106 +146,60 @@ export function Modal({
   footer?: ReactNode;
   onClose: () => void;
   busy?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const closeRef = useRef(onClose);
-  const busyRef = useRef(busy);
   const titleId = useId();
   const descriptionId = useId();
 
   useEffect(() => {
-    closeRef.current = onClose;
-    busyRef.current = busy;
-  }, [busy, onClose]);
-
-  useEffect(() => {
-    if (!open) return;
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = dialogRef.current;
-    const focusable = dialog?.querySelector<HTMLElement>(
-      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        if (!busyRef.current) closeRef.current();
-        return;
-      }
-      if (event.key !== 'Tab' || !dialog) return;
-      const focusableElements = [
-        ...dialog.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-        ),
-      ];
-      if (!focusableElements.length) return;
-      const first = focusableElements[0];
-      const last = focusableElements.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
+    if (!open || !dialog) return;
+    const previouslyFocused =
+      returnFocusRef?.current ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    dialog.showModal();
     return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      previouslyFocused?.focus();
+      dialog.close();
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
-  }, [open]);
+  }, [open, returnFocusRef]);
 
   if (!open) return null;
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+    <dialog
+      {...props}
+      ref={dialogRef}
+      className={`modal ${className}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
       }}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
+      aria-busy={busy}
     >
-      <dialog
-        {...props}
-        ref={dialogRef}
-        open
-        className="modal"
-        onMouseDown={(event) => event.stopPropagation()}
-        aria-labelledby={titleId}
-        aria-describedby={description ? descriptionId : undefined}
-        aria-busy={busy}
-      >
-        <div className="modal-header">
-          <div>
-            <h2 id={titleId}>{title}</h2>
-            {description ? <p id={descriptionId}>{description}</p> : null}
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={onClose}
-            aria-label="Đóng"
-            disabled={busy}
-          >
-            ×
-          </button>
+      <div className="modal-header">
+        <div>
+          <h2 id={titleId}>{title}</h2>
+          {description ? <p id={descriptionId}>{description}</p> : null}
         </div>
-        <div className="modal-body">{children}</div>
-        {footer ? <div className="modal-footer">{footer}</div> : null}
-      </dialog>
-    </div>
+        <button
+          type="button"
+          className="icon-button"
+          onClick={onClose}
+          aria-label="Đóng"
+          disabled={busy}
+        >
+          ×
+        </button>
+      </div>
+      <div className="modal-body">{children}</div>
+      {footer ? <div className="modal-footer">{footer}</div> : null}
+    </dialog>
   );
 }
 
 export function Money({ value, className = '' }: { value: string; className?: string }) {
-  const integer = value.split('.')[0] || '0';
-  let formatted = value;
-  try {
-    formatted = new Intl.NumberFormat('vi-VN').format(BigInt(integer));
-  } catch {
-    // Exact server string is the safe fallback.
-  }
-  return <span className={`money ${className}`}>{formatted} ₫</span>;
+  return <span className={`money ${className}`}>{formatMoney(value)}</span>;
 }

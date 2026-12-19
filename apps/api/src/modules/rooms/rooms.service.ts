@@ -16,11 +16,16 @@ import {
   type ProductUnit,
 } from '../../generated/prisma/client';
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
+import { quoteView } from '../sessions/session.mapper';
 import type { RoomMaintenanceDto, UpsertRoomDto } from './rooms.dto';
 
 type RoomFull = Room & {
   defaultProducts: Array<RoomDefaultProduct & { displayProductUnit: ProductUnit }>;
 };
+const roomNameOrder = new Intl.Collator('vi', { numeric: true });
+function compareRooms(a: Room, b: Room) {
+  return roomNameOrder.compare(a.name, b.name) || a.id.localeCompare(b.id);
+}
 function roomView(room: RoomFull) {
   return {
     id: room.id,
@@ -58,9 +63,9 @@ export class RoomsService {
   }
   async list() {
     return {
-      data: (
-        await this.prisma.room.findMany({ include: this.include(), orderBy: { name: 'asc' } })
-      ).map(roomView),
+      data: (await this.prisma.room.findMany({ include: this.include() }))
+        .sort(compareRooms)
+        .map(roomView),
     };
   }
   async get(id: string) {
@@ -74,14 +79,29 @@ export class RoomsService {
       ...(!includeInactive ? { where: { isActive: true } } : {}),
       include: {
         ...this.include(),
-        segments: { where: { endedAt: null }, take: 1, include: { session: true } },
+        segments: {
+          where: { endedAt: null },
+          take: 1,
+          include: {
+            session: {
+              include: {
+                billingRoot: {
+                  select: {
+                    surchargeRateBpsSnapshot: true,
+                    quotes: { where: { quoteType: 'ESTIMATE', isCurrent: true }, take: 1 },
+                  },
+                },
+              },
+            },
+          },
+        },
       },
-      orderBy: { name: 'asc' },
     });
     return {
       serverTime: new Date(),
-      rooms: rooms.map((room) => {
+      rooms: rooms.sort(compareRooms).map((room) => {
         const active = room.segments[0]?.session;
+        const estimate = active?.billingRoot.quotes[0];
         return {
           room: roomView(room),
           activeSession: active
@@ -97,7 +117,10 @@ export class RoomsService {
                 version: active.version,
               }
             : null,
-          currentEstimate: null,
+          currentEstimate:
+            active && estimate
+              ? quoteView(estimate, active.billingRoot.surchargeRateBpsSnapshot)
+              : null,
           alerts: [],
         };
       }),
@@ -124,15 +147,23 @@ export class RoomsService {
       responseStatus: id ? 200 : 201,
       operation: async (tx, requestId) => {
         try {
+          if (id) await this.locks.lockUuidRows(tx, 'rooms', [id]);
           const before = id ? await tx.room.findUnique({ where: { id } }) : null;
           if (id && !before) throw new NotFoundException('Room not found');
           if (before && before.version !== version) this.stale();
           if (before?.state === RoomState.IN_USE)
             throw new DomainException(HttpStatus.CONFLICT, 'ROOM_UNAVAILABLE', 'Room is in use');
+          await this.locks.lockUuidRows(
+            tx,
+            'products',
+            body.defaults.map((entry) => entry.productId),
+          );
           const unitRows = await tx.productUnit.findMany({
             where: {
               id: { in: body.defaults.map((entry) => entry.productUnitId) },
               isActive: true,
+              canAllocateToRoom: true,
+              product: { isActive: true },
             },
           });
           const defaultRows = body.defaults.map((entry, index) => {

@@ -16,9 +16,13 @@ export function formatExact(value: string | null | undefined) {
   return fraction ? `${grouped},${fraction}` : grouped;
 }
 
-export function toLocalDateTimeInput(value: string) {
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 23);
+// The counter displays and edits Vietnamese civil time (UTC+07:00), including milliseconds.
+export function toCounterDateTimeInput(value: string) {
+  return new Date(Date.parse(value) + 7 * 60 * 60_000).toISOString().slice(0, 23);
+}
+
+export function fromCounterDateTimeInput(value: string) {
+  return new Date(value + '+07:00').toISOString();
 }
 
 export function formatDateTime(value: string | null | undefined) {

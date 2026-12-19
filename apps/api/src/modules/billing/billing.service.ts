@@ -9,7 +9,6 @@ import { DomainException } from '../../common/http/domain.exception';
 import { PrismaService } from '../../database/prisma.service';
 import {
   PaymentMethod,
-  Prisma,
   QuoteType,
   SessionStatus,
   ShiftStatus,
@@ -17,8 +16,10 @@ import {
 import type { AuthenticatedPrincipal } from '../auth/auth.types';
 import { quoteView, sessionSummary } from '../sessions/session.mapper';
 import type { AdjustTimeDto } from './billing.dto';
+import { billedMinutes, exactBill } from './billing-money';
 
 type QuoteResult = ReturnType<typeof quoteView>;
+const EXACT_MONEY_VERSION = 1;
 @Injectable()
 export class BillingService {
   constructor(
@@ -36,7 +37,12 @@ export class BillingService {
       responseStatus: 200,
       operation: async (tx, requestId) => {
         const root = await this.activeRoot(tx, sessionId);
-        const quote = await this.calculate(tx, root.id, QuoteType.ESTIMATE, new Date());
+        const quote = await this.calculate(
+          tx,
+          root.id,
+          QuoteType.ESTIMATE,
+          root.checkoutTime ?? new Date(),
+        );
         await this.changed(tx, principal.id, requestId, root.id);
         return quote;
       },
@@ -51,30 +57,10 @@ export class BillingService {
       operation: async (tx, requestId) => {
         const root = await this.activeRoot(tx, sessionId, version);
         if (root.checkoutTimeOriginal) {
-          let quote = await tx.sessionQuote.findFirst({
-            where: {
-              billingRootSessionId: root.id,
-              quoteType: QuoteType.CHECKOUT,
-              isCurrent: true,
-            },
-            orderBy: { calculatedAt: 'desc' },
-          });
-          if (!quote) {
-            if (!root.checkoutTime) throw new ConflictException({ code: 'CHECKOUT_NOT_STARTED' });
-            await this.calculate(tx, root.id, QuoteType.CHECKOUT, root.checkoutTime);
-            quote = await tx.sessionQuote.findFirstOrThrow({
-              where: {
-                billingRootSessionId: root.id,
-                quoteType: QuoteType.CHECKOUT,
-                isCurrent: true,
-              },
-              orderBy: { calculatedAt: 'desc' },
-            });
-          }
           return {
             session: sessionSummary(root),
             paymentMethod: root.selectedPaymentMethod,
-            quote: quoteView(quote, root.surchargeRateBpsSnapshot),
+            quote: await this.currentCheckoutQuote(tx, root),
           };
         }
         const now = new Date();
@@ -183,27 +169,12 @@ export class BillingService {
           where: { id: root.id },
           data: { selectedPaymentMethod: paymentMethod, version: { increment: 1 } },
         });
-        let quote = await tx.sessionQuote.findFirst({
-          where: { billingRootSessionId: root.id, quoteType: QuoteType.CHECKOUT, isCurrent: true },
-          orderBy: { calculatedAt: 'desc' },
-        });
-        if (!quote) {
-          const checkoutTime = root.checkoutTime;
-          if (!checkoutTime) throw new ConflictException({ code: 'CHECKOUT_NOT_STARTED' });
-          await this.calculate(tx, root.id, QuoteType.CHECKOUT, checkoutTime);
-          quote = await tx.sessionQuote.findFirstOrThrow({
-            where: {
-              billingRootSessionId: root.id,
-              quoteType: QuoteType.CHECKOUT,
-              isCurrent: true,
-            },
-          });
-        }
+        const quote = await this.currentCheckoutQuote(tx, root);
         await this.changed(tx, principal.id, requestId, root.id);
         return {
           session: sessionSummary(updated),
           paymentMethod,
-          quote: quoteView(quote, root.surchargeRateBpsSnapshot),
+          quote,
         };
       },
     });
@@ -223,7 +194,7 @@ export class BillingService {
       tx.roomUsageSegment.findMany({ where: { sessionId: { in: ids } } }),
       tx.sessionItem.findMany({ where: { sessionId: { in: ids } } }),
     ]);
-    let room = new Prisma.Decimal(0);
+    let roomRateMinutes = 0n;
     for (const segment of segments) {
       const end = segment.endedAt ?? cutoff;
       if (end <= segment.startedAt)
@@ -232,27 +203,14 @@ export class BillingService {
           'NEGATIVE_SESSION_DURATION',
           'Segment duration is invalid',
         );
-      const minutes = Math.max(
-        1,
-        Math.ceil((end.getTime() - segment.startedAt.getTime()) / 60_000),
-      );
-      room = room.plus(
-        new Prisma.Decimal(segment.hourlyRateVndSnapshot.toString()).mul(minutes).div(60),
-      );
+      roomRateMinutes +=
+        segment.hourlyRateVndSnapshot * BigInt(billedMinutes(segment.startedAt, end));
     }
-    let item = new Prisma.Decimal(0);
-    for (const line of items)
-      item = item.plus(
-        new Prisma.Decimal(line.unitPriceVndSnapshot.toString()).mul(
-          line.quantityBaseUnits.toString(),
-        ),
-      );
-    const base = room.plus(item),
-      surcharge = base.mul(root.surchargeRateBpsSnapshot).div(10_000),
-      discount = new Prisma.Decimal(0),
-      pre = base.plus(surcharge).minus(discount),
-      final = BigInt(pre.div(1000).ceil().mul(1000).toFixed(0)),
-      rounding = new Prisma.Decimal(final.toString()).minus(pre);
+    const itemVnd = items.reduce(
+      (total, line) => total + line.unitPriceVndSnapshot * line.quantityBaseUnits,
+      0n,
+    );
+    const money = exactBill(roomRateMinutes, itemVnd, root.surchargeRateBpsSnapshot);
     await tx.sessionQuote.updateMany({
       where: { billingRootSessionId: rootId, quoteType: type, isCurrent: true },
       data: { isCurrent: false },
@@ -263,18 +221,34 @@ export class BillingService {
         billingRootSessionId: rootId,
         quoteType: type,
         cutoffAt: cutoff,
-        roomSubtotalRawVnd: room,
-        itemSubtotalRawVnd: item,
-        surchargeRawVnd: surcharge,
-        discountRawVnd: discount,
-        preRoundTotalRawVnd: pre,
-        roundingAdjustmentRawVnd: rounding,
-        finalTotalVnd: final,
-        calculationSnapshot: { groupSessionIds: ids, roundedOnceToVnd: 1000 },
+        ...money,
+        calculationSnapshot: {
+          groupSessionIds: ids,
+          roundedOnceToVnd: 1000,
+          exactMoneyVersion: EXACT_MONEY_VERSION,
+        },
         calculatedAt: new Date(),
       },
     });
     return quoteView(value, root.surchargeRateBpsSnapshot);
+  }
+
+  private async currentCheckoutQuote(
+    tx: TransactionClient,
+    root: { id: string; checkoutTime: Date | null; surchargeRateBpsSnapshot: number },
+  ) {
+    if (!root.checkoutTime) throw new ConflictException({ code: 'CHECKOUT_NOT_STARTED' });
+    const quote = await tx.sessionQuote.findFirst({
+      where: {
+        billingRootSessionId: root.id,
+        quoteType: QuoteType.CHECKOUT,
+        isCurrent: true,
+        calculationSnapshot: { path: ['exactMoneyVersion'], equals: EXACT_MONEY_VERSION },
+      },
+    });
+    return quote
+      ? quoteView(quote, root.surchargeRateBpsSnapshot)
+      : this.calculate(tx, root.id, QuoteType.CHECKOUT, root.checkoutTime);
   }
   private async activeRoot(tx: TransactionClient, id: string, version?: number) {
     const discovered = await tx.roomSession.findUnique({ where: { id } });

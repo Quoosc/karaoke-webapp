@@ -3,6 +3,18 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { EventsController } from './events.controller';
 
 describe('EventsController SSE payload', () => {
+  it('ends the HTTP response after three replay failures so a reader can reconnect', async () => {
+    const replayAfter = jest.fn().mockRejectedValue(new Error('unavailable'));
+    const controller = new EventsController({ replayAfter } as never);
+    const raw = { writeHead: jest.fn(), write: jest.fn(), end: jest.fn() };
+    const request = { headers: { 'last-event-id': '8' }, raw: { once: jest.fn() } };
+    await controller.stream(
+      request as unknown as FastifyRequest,
+      { hijack: jest.fn(), raw } as unknown as FastifyReply,
+    );
+    expect(replayAfter).toHaveBeenCalledTimes(3);
+    expect(raw.end).toHaveBeenCalledWith(expect.stringContaining('EVENT_STREAM_UNAVAILABLE'));
+  });
   it('uses the outbox sequence as id and resumes only after Last-Event-ID', async () => {
     const writes: string[] = [];
     let onClose: (() => void) | undefined;

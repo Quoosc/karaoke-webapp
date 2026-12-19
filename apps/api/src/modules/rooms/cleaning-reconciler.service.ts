@@ -9,7 +9,7 @@ import {
 
 import { AuditService } from '../../common/database/audit.service';
 import { LockService } from '../../common/database/lock.service';
-import { OutboxService } from '../../common/database/outbox.service';
+import { OutboxService, type OutboxAppend } from '../../common/database/outbox.service';
 import { TransactionService } from '../../common/database/transaction.service';
 import { PrismaService } from '../../database/prisma.service';
 import { Prisma, RoomState } from '../../generated/prisma/client';
@@ -58,6 +58,7 @@ export class CleaningReconcilerService implements OnApplicationBootstrap, OnAppl
         where: { id: { in: stillDue.map((entry) => entry.id) }, state: RoomState.CLEANING },
         orderBy: { id: 'asc' },
       });
+      const events: OutboxAppend[] = [];
       for (const room of current) {
         const updated = await tx.room.update({
           where: { id: room.id },
@@ -77,7 +78,7 @@ export class CleaningReconcilerService implements OnApplicationBootstrap, OnAppl
           before: { state: room.state, version: room.version },
           after: { state: updated.state, version: updated.version },
         });
-        await this.outbox.append(tx, {
+        events.push({
           eventId: randomUUID(),
           eventType: 'ROOM_STATE_CHANGED',
           aggregateType: 'Room',
@@ -85,6 +86,7 @@ export class CleaningReconcilerService implements OnApplicationBootstrap, OnAppl
           payload: { roomId: room.id, state: updated.state, version: updated.version },
         });
       }
+      for (const event of events) await this.outbox.append(tx, event);
       return current.length;
     });
   }

@@ -275,10 +275,12 @@ The PostgreSQL integration suite also supports opt-in execution against a dedica
 database. See the [development guide](docs/development.md) for migration, test environment, and
 runtime instructions.
 
-The documented release-candidate baseline recorded **255 passing tests**, with zero skips, passing
-OpenAPI conformance, database migration checks, a full Compose build, and selected Chromium-based
-Cashier and Owner journeys. Detailed acceptance evidence and remaining release work are tracked in
-the [Counter Web roadmap](docs/counter-web-roadmap.md).
+The latest local release-candidate verification recorded **282 passing tests**, comprising 251 API
+tests, 29 counter frontend tests, and 2 API client tests. Lint, type checking, builds, and
+61-operation OpenAPI conformance passed. Selected Chromium journeys covered multi-cashier shift
+reconciliation, sealed beer allocation, item returns after room merging, and protected invoice
+pricing. See the [release checklist](docs/counter-web-release-checklist.md) for acceptance evidence
+and remaining release work.
 
 ## Release Status
 
@@ -304,4 +306,5 @@ backup and recovery verification.
 - **API:** [OpenAPI v1](docs/openapi-v1.yaml) · [API contract](docs/api-contract.md)
 - **Design:** [UI/UX documentation](docs/ui-ux/README.md)
 - **Roadmaps:** [Counter Web V1](docs/counter-web-roadmap.md) · [Public Web V2](docs/public-web-roadmap.md)
+- **Release:** [Release checklist](docs/counter-web-release-checklist.md) · [Pilot runbook](docs/counter-web-pilot-runbook.md)
 - **Development:** [Local setup and testing](docs/development.md)

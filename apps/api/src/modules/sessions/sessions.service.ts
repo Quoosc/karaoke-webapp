@@ -73,9 +73,22 @@ export class SessionsService {
         const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
         if (!shift) throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
         await this.locks.lockUuidRows(tx, 'rooms', [body.roomId]);
+        const defaults = await tx.roomDefaultProduct.findMany({
+          where: { roomId: body.roomId },
+          select: { productId: true },
+        });
+        await this.locks.lockUuidRows(
+          tx,
+          'products',
+          defaults.map((row) => row.productId),
+        );
         const room = await tx.room.findUnique({
           where: { id: body.roomId },
-          include: { defaultProducts: { include: { product: { include: { baseUnit: true } } } } },
+          include: {
+            defaultProducts: {
+              include: { displayProductUnit: true, product: { include: { baseUnit: true } } },
+            },
+          },
         });
         if (!room || !room.isActive || room.state !== RoomState.AVAILABLE)
           throw new ConflictException({ code: 'ROOM_UNAVAILABLE' });
@@ -131,6 +144,16 @@ export class SessionsService {
         for (const d of [...room.defaultProducts].sort((a, b) =>
           a.productId.localeCompare(b.productId),
         )) {
+          if (
+            !d.product.isActive ||
+            !d.displayProductUnit.isActive ||
+            !d.displayProductUnit.canAllocateToRoom
+          )
+            throw new DomainException(
+              HttpStatus.UNPROCESSABLE_ENTITY,
+              'INVALID_PRODUCT_UNIT',
+              'Room default is unavailable for allocation',
+            );
           await this.inventory.allocate(tx, {
             sessionId: id,
             productId: d.productId,
@@ -194,11 +217,18 @@ export class SessionsService {
       responseStatus: 200,
       operation: async (tx, requestId) => {
         const session = await this.lockedActive(tx, sessionId, version);
+        await this.locks.lockUuidRows(tx, 'products', [body.productId]);
         const unit = await tx.productUnit.findUnique({
           where: { id: body.productUnitId },
           include: { product: { include: { baseUnit: true } } },
         });
-        if (!unit || unit.productId !== body.productId || !unit.isActive || !unit.product.isActive)
+        if (
+          !unit ||
+          unit.productId !== body.productId ||
+          !unit.isActive ||
+          !unit.canAllocateToRoom ||
+          !unit.product.isActive
+        )
           throw new DomainException(
             HttpStatus.UNPROCESSABLE_ENTITY,
             'INVALID_PRODUCT_UNIT',
@@ -256,17 +286,17 @@ export class SessionsService {
       responseStatus: 200,
       operation: async (tx, requestId) => {
         const session = await this.lockedActive(tx, sessionId, version);
-        const item = await tx.sessionItem.findUnique({
-          where: { id: itemId },
+        const item = await tx.sessionItem.findFirst({
+          where: { id: itemId, session: { billingRootSessionId: session.id } },
           include: { product: { include: { units: true } } },
         });
-        if (!item || item.sessionId !== session.id)
-          throw new NotFoundException('Session item not found');
+        if (!item) throw new NotFoundException('Session item not found');
+        await this.locks.lockUuidRows(tx, 'products', [item.productId]);
         const next = BigInt(body.quantityBaseUnits),
           delta = next - item.quantityBaseUnits;
         if (delta > 0n)
           await this.inventory.allocate(tx, {
-            sessionId: session.id,
+            sessionId: item.sessionId,
             productId: item.productId,
             quantity: delta,
             actorUserId: principal.id,
@@ -310,7 +340,7 @@ export class SessionsService {
                 );
             }
             await this.inventory.returnFromSession(tx, {
-              sessionId: session.id,
+              sessionId: item.sessionId,
               productId: item.productId,
               quantity: returned,
               destination: body.returnDisposition,

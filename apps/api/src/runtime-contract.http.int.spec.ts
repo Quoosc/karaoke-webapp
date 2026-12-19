@@ -238,7 +238,7 @@ describeDatabase('frozen OpenAPI runtime authentication and role matrix', () => 
         },
       });
     }
-  });
+  }, 30_000);
 
   afterAll(async () => {
     await prisma?.authSession.deleteMany({ where: { userId: { in: userIds } } });

@@ -1,0 +1,92 @@
+name: karaoke-counter
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${KARAOKE_DB_NAME:-karaoke}
+      POSTGRES_USER: ${KARAOKE_DB_ADMIN:?Set a dedicated PostgreSQL admin name}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password]
+    volumes:
+      - production-postgres:/var/lib/postgresql
+    networks: [data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    image: ${KARAOKE_API_IMAGE:?Set the reviewed API image}
+    environment:
+      NODE_ENV: production
+      API_PORT: '3001'
+      LOG_LEVEL: info
+      COUNTER_WEB_ORIGIN: https://${KARAOKE_COUNTER_HOST:?Set the staging or production hostname}
+      PUBLIC_WEB_ORIGIN: https://${KARAOKE_COUNTER_HOST:?Set the staging or production hostname}
+      VENUE_TIMEZONE: Asia/Ho_Chi_Minh
+      SESSION_COOKIE_SECURE: 'true'
+      SESSION_COOKIE_SAME_SITE: strict
+    secrets: [db_runtime_url]
+    # Do not configure DATABASE_URL as a Compose environment value or bake it into an image.
+    command:
+      - sh
+      - -ec
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/db_runtime_url)"
+        test -n "$${DATABASE_URL}"
+        exec node dist/main.js
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [edge, data]
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/api/v1/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  counter-web:
+    image: ${KARAOKE_COUNTER_IMAGE:?Set the reviewed same-origin Counter Web image}
+    networks: [edge]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      KARAOKE_COUNTER_HOST: ${KARAOKE_COUNTER_HOST:?Set the staging or production hostname}
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./docker/caddy/Caddyfile.production:/etc/caddy/Caddyfile:ro
+      - production-caddy-data:/data
+      - production-caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [edge]
+    restart: unless-stopped
+
+networks:
+  edge:
+  data:
+    internal: true
+
+volumes:
+  production-postgres:
+  production-caddy-data:
+  production-caddy-config:
+
+secrets:
+  db_admin_password:
+    file: ${KARAOKE_DB_ADMIN_PASSWORD_FILE:?Set a secret-manager materialized admin password file}
+  db_runtime_url:
+    file: ${KARAOKE_DB_RUNTIME_URL_FILE:?Set a secret-manager materialized runtime DB URL file}

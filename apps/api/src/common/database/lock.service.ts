@@ -8,6 +8,7 @@ const lockableTables = {
   billingRoots: 'room_sessions',
   sessions: 'room_sessions',
   shifts: 'shifts',
+  products: 'products',
 } as const;
 
 /** Every command must acquire locks in this order (never by request order). */

@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -17,6 +18,7 @@ import { Roles } from '../auth/auth.decorators';
 import type { AuthenticatedRequest } from '../auth/auth.types';
 import { ConfirmPaymentDto, ListInvoicesQueryDto } from './invoices.dto';
 import { InvoicesService } from './invoices.service';
+const invoiceIdPipe = new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.NOT_FOUND });
 @Controller()
 export class InvoicesController {
   constructor(private readonly invoices: InvoicesService) {}
@@ -42,7 +44,7 @@ export class InvoicesController {
   @Roles(Role.OWNER, Role.CASHIER)
   @Get('invoices/:invoiceId')
   @ApiOperation({ operationId: 'getInvoice' })
-  get(@Param('invoiceId') id: string) {
+  get(@Param('invoiceId', invoiceIdPipe) id: string) {
     return this.invoices.get(id);
   }
   @Roles(Role.CASHIER)
@@ -51,7 +53,7 @@ export class InvoicesController {
   @ApiOperation({ operationId: 'recordInvoicePrint' })
   async print(
     @Req() req: AuthenticatedRequest,
-    @Param('invoiceId') id: string,
+    @Param('invoiceId', invoiceIdPipe) id: string,
     @Headers('idempotency-key') key: string,
   ) {
     return (await this.invoices.print(req.user, id, key)).body;

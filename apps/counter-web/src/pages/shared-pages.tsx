@@ -1,6 +1,7 @@
 import type { components } from '@karaoke/api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { useAuth } from '../auth/use-auth';
@@ -15,10 +16,21 @@ import {
   Money,
   PageHeader,
   StatusChip,
+  TableScroll,
 } from '../components/ui';
 import { useCommandIntent } from '../hooks/use-command-intent';
-import { api, commandHeaders, problemMessage, requireData, requireOk } from '../lib/api';
+import { listAllProducts } from '../lib/products';
+import {
+  api,
+  commandHeaders,
+  problemCode,
+  problemMessage,
+  requireData,
+  requireOk,
+} from '../lib/api';
 import { formatBusinessDate, formatDateTime, formatMoney } from '../lib/format';
+
+import { ShiftBlockers, ShiftRevenue } from './shift-reconciliation';
 
 export function CurrentShiftPage() {
   const auth = useAuth();
@@ -26,12 +38,17 @@ export function CurrentShiftPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const [preview, setPreview] = useState<components['schemas']['ShiftClosePreview'] | null>(null);
-  const [actualCash, setActualCash] = useState('0');
+  const [actualCash, setActualCash] = useState('');
   const [openingCash, setOpeningCash] = useState('');
   const [openingCashOpen, setOpeningCashOpen] = useState(false);
   const [closedShift, setClosedShift] = useState<components['schemas']['Shift'] | null>(null);
   const [error, setError] = useState((location.state as { notice?: string } | null)?.notice || '');
   const commands = useCommandIntent();
+  const actualCashValid = /^(0|[1-9][0-9]*)$/.test(actualCash);
+  const variance =
+    preview && !preview.blockers.length && actualCashValid
+      ? BigInt(actualCash) - BigInt(preview.theoreticalCashVnd)
+      : null;
 
   const shiftQuery = useQuery({
     queryKey: ['shift', 'current'],
@@ -42,7 +59,10 @@ export function CurrentShiftPage() {
   const previewMutation = useMutation({
     mutationFn: async () =>
       requireData(await api.POST('/shifts/current/preview-close', { headers: commandHeaders() })),
-    onSuccess: setPreview,
+    onSuccess: (next) => {
+      setActualCash('');
+      setPreview(next);
+    },
     onError: (reason) => setError(problemMessage(reason)),
   });
 
@@ -78,19 +98,22 @@ export function CurrentShiftPage() {
     mutationFn: async () => {
       const shift = shiftQuery.data?.data;
       if (!shift) throw new Error('Không có ca đang mở');
-      return commands.execute('close-shift', async (idempotencyKey) =>
-        requireData(
-          await api.POST('/shifts/current/close', {
-            params: {
-              header: commandHeaders({
-                idempotent: true,
-                idempotencyKey,
-                version: shift.version,
-              }),
-            },
-            body: { actualCashVnd: actualCash },
-          }),
-        ),
+      if (shift.id !== preview?.shiftId || !preview.previewToken)
+        throw new Error('Cần xem lại số liệu ca');
+      return commands.execute(
+        `close-shift:${preview.previewToken}:${actualCash}`,
+        async (idempotencyKey) =>
+          requireData(
+            await api.POST('/shifts/current/close', {
+              params: {
+                header: commandHeaders({
+                  idempotent: true,
+                  idempotencyKey,
+                }),
+              },
+              body: { actualCashVnd: actualCash, previewToken: preview.previewToken },
+            }),
+          ),
       );
     },
     onSuccess: async (closed) => {
@@ -99,7 +122,19 @@ export function CurrentShiftPage() {
       await auth.refresh();
       void queryClient.invalidateQueries();
     },
-    onError: (reason) => setError(problemMessage(reason)),
+    onError: (reason) => {
+      if (
+        ['VERSION_MISMATCH', 'ACTIVE_SESSIONS_BLOCK_SHIFT_CLOSE'].includes(
+          problemCode(reason) ?? '',
+        )
+      ) {
+        setError('Số liệu ca đã thay đổi. Vui lòng đối chiếu lại và nhập lại số tiền thực đếm.');
+        setPreview(null);
+        setActualCash('');
+        void shiftQuery.refetch();
+        previewMutation.mutate();
+      } else setError(problemMessage(reason));
+    },
   });
 
   if (closedShift)
@@ -109,6 +144,20 @@ export function CurrentShiftPage() {
         <p className="eyebrow">Đã đóng ca</p>
         <h1>Ca #{closedShift.shiftNo}</h1>
         <Money value={closedShift.totalRevenueVnd ?? '0'} className="success-total" />
+        <dl className="summary-grid">
+          {[
+            ['Tiền đầu ca', closedShift.openingCashVnd],
+            ['Doanh thu tiền mặt', closedShift.cashRevenueVnd],
+            ['Tiền mặt phải có', closedShift.theoreticalCashVnd],
+            ['Tiền mặt thực tế', closedShift.actualCashVnd],
+            ['Doanh thu chuyển khoản', closedShift.transferRevenueVnd],
+          ].map(([label, amount]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{amount == null ? '—' : <Money value={amount} />}</dd>
+            </div>
+          ))}
+        </dl>
         <p>
           Chênh lệch tiền mặt: <strong>{formatMoney(closedShift.cashVarianceVnd ?? '0')}</strong>
         </p>
@@ -147,9 +196,13 @@ export function CurrentShiftPage() {
         eyebrow={`Ca #${shift.shiftNo}`}
         title="Ca hiện tại"
         description={`Ngày kinh doanh ${shift.businessDate}`}
-        actions={<StatusChip state={shift.status}>{shift.status}</StatusChip>}
+        actions={<StatusChip state={shift.status}>Đang mở</StatusChip>}
       />
-      {error ? <div className="form-alert page-alert">{error}</div> : null}
+      {error && !preview && !openingCashOpen ? (
+        <div className="form-alert page-alert" role="alert">
+          {error}
+        </div>
+      ) : null}
       <div className="metric-grid">
         <Card>
           <span>Mở lúc</span>
@@ -158,14 +211,6 @@ export function CurrentShiftPage() {
         <Card>
           <span>Tiền đầu ca</span>
           <Money value={shift.openingCashVnd} />
-        </Card>
-        <Card>
-          <span>Doanh thu</span>
-          <strong>Xem trước đóng ca</strong>
-        </Card>
-        <Card>
-          <span>Tiền mặt lý thuyết</span>
-          <strong>Xem trước đóng ca</strong>
         </Card>
       </div>
       <Card className="detail-card">
@@ -182,6 +227,7 @@ export function CurrentShiftPage() {
         <Button
           className="button-secondary"
           onClick={() => {
+            setError('');
             setOpeningCash(shift.openingCashVnd);
             setOpeningCashOpen(true);
           }}
@@ -202,7 +248,10 @@ export function CurrentShiftPage() {
         </p>
         <Button
           className="button-primary"
-          onClick={() => previewMutation.mutate()}
+          onClick={() => {
+            setError('');
+            previewMutation.mutate();
+          }}
           disabled={previewMutation.isPending}
         >
           {previewMutation.isPending ? 'Đang kiểm tra…' : 'Xem trước đóng ca'}
@@ -237,11 +286,17 @@ export function CurrentShiftPage() {
             onChange={(event) => setOpeningCash(event.target.value)}
           />
         </Field>
+        {error ? (
+          <p className="form-alert" role="alert">
+            {error}
+          </p>
+        ) : null}
       </Modal>
       <Modal
-        open={Boolean(preview)}
+        open={preview?.shiftId === shift.id}
+        className="shift-reconcile"
         title="Đối soát và đóng ca"
-        description="Không thể đóng khi còn blocker. Tiền chuyển khoản không được cộng vào tiền mặt lý thuyết."
+        description="Tiền mặt phải có bằng tiền đầu ca cộng doanh thu tiền mặt. Đối chiếu chuyển khoản riêng."
         onClose={() => setPreview(null)}
         busy={closeMutation.isPending}
         footer={
@@ -252,69 +307,64 @@ export function CurrentShiftPage() {
             <Button
               className="button-danger"
               onClick={() => closeMutation.mutate()}
-              disabled={Boolean(preview?.blockers.length) || closeMutation.isPending}
+              disabled={
+                !actualCashValid || Boolean(preview?.blockers.length) || closeMutation.isPending
+              }
             >
-              Đóng ca
+              {closeMutation.isPending ? 'Đang đóng ca…' : 'Đóng ca'}
             </Button>
           </>
         }
       >
         {preview ? (
           <>
-            <div className="summary-grid">
-              <div>
-                <span>Tiền mặt</span>
-                <strong>{formatMoney(preview.cashRevenueVnd)}</strong>
-              </div>
-              <div>
-                <span>Chuyển khoản</span>
-                <strong>{formatMoney(preview.transferRevenueVnd)}</strong>
-              </div>
-              <div>
-                <span>Tổng doanh thu</span>
-                <strong>{formatMoney(preview.totalRevenueVnd)}</strong>
-              </div>
-              <div>
-                <span>Tiền mặt lý thuyết</span>
-                <strong>{formatMoney(preview.theoreticalCashVnd)}</strong>
-              </div>
+            <ShiftRevenue
+              key={preview.shiftId}
+              preview={preview}
+              businessDate={shift.businessDate}
+              openingCash={preview.openingCashVnd}
+            />
+            <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 rounded-counter-control bg-counter-active px-4 py-3 text-white">
+              <span className="text-sm font-semibold">Tiền mặt lý thuyết</span>
+              <Money
+                className="shift-reconcile-amount text-xl"
+                value={preview.theoreticalCashVnd}
+              />
             </div>
             {preview.blockers.length ? (
-              <div className="blocker-list">
-                {preview.blockers.map((blocker, index) => (
-                  <div key={`${blocker.code}-${index}`}>
-                    <b>{blocker.code}</b>
-                    <span>{blocker.roomId || blocker.sessionId}</span>
-                    {blocker.sessionId ? (
-                      <Button
-                        className="button-ghost button-small"
-                        onClick={() => navigate(`/sessions/${blocker.sessionId}`)}
-                      >
-                        Mở phiên
-                      </Button>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
+              <ShiftBlockers blockers={preview.blockers} />
             ) : (
               <Field label="Tiền mặt thực tế" hint="Nhập số nguyên VND đã kiểm đếm tại quầy">
                 <input
                   className="input"
                   inputMode="numeric"
                   value={actualCash}
-                  onChange={(event) => setActualCash(event.target.value)}
+                  onChange={(event) => {
+                    setError('');
+                    setActualCash(event.target.value);
+                  }}
+                  disabled={closeMutation.isPending}
                 />
               </Field>
             )}
-            {!preview.blockers.length && /^(0|[1-9][0-9]*)$/.test(actualCash) ? (
-              <div className="info-banner">
-                Chênh lệch dự kiến:{' '}
-                <strong>
-                  {formatMoney(
-                    (BigInt(actualCash) - BigInt(preview.theoreticalCashVnd)).toString(),
-                  )}
-                </strong>
+            {variance !== null ? (
+              <div
+                className={`flex flex-wrap justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${variance === 0n ? 'border-emerald-200 bg-emerald-50 text-emerald-950' : 'border-amber-200 bg-amber-50 text-amber-950'}`}
+              >
+                <span>
+                  {variance < 0n
+                    ? 'Thiếu so với lý thuyết'
+                    : variance > 0n
+                      ? 'Thừa so với lý thuyết'
+                      : 'Khớp tiền mặt'}
+                </span>
+                <Money value={variance.toString()} />
               </div>
+            ) : null}
+            {error ? (
+              <p className="form-alert mt-3" role="alert">
+                {error}
+              </p>
             ) : null}
           </>
         ) : null}
@@ -414,7 +464,7 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
       </div>
       <Card className="table-card">
         {(query.data.data ?? []).length ? (
-          <div className="data-table-wrap">
+          <TableScroll label="Danh sách hóa đơn">
             <table className="data-table">
               <thead>
                 <tr>
@@ -455,7 +505,7 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         ) : (
           <EmptyState title="Chưa có hóa đơn" />
         )}
@@ -484,7 +534,17 @@ export function InvoicesPage({ owner = false }: { owner?: boolean }) {
 
 export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
   const { invoiceId = '' } = useParams();
+  return <InvoiceReceipt key={invoiceId} invoiceId={invoiceId} owner={owner} />;
+}
+
+function InvoiceReceipt({ invoiceId, owner }: { invoiceId: string; owner: boolean }) {
+  const receiptRef = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState('');
+  const [printJob, setPrintJob] = useState<{
+    invoiceId: string;
+    printNumber: number;
+    isCopy: boolean;
+  } | null>(null);
   const commands = useCommandIntent();
   const query = useQuery({
     queryKey: ['invoice', invoiceId],
@@ -492,8 +552,12 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
       requireData(await api.GET('/invoices/{invoiceId}', { params: { path: { invoiceId } } })),
   });
   const print = async () => {
+    const receipt = receiptRef.current;
+    if (owner || !receipt) return;
+    setNotice('');
+    setPrintJob(null);
     try {
-      await commands.execute(`print:${invoiceId}`, async (idempotencyKey) =>
+      const job = await commands.execute(`print:${invoiceId}`, async (idempotencyKey) =>
         requireData(
           await api.POST('/invoices/{invoiceId}/print', {
             params: {
@@ -503,14 +567,22 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
           }),
         ),
       );
-      setNotice('Đã ghi nhận bản in. Hộp thoại in của trình duyệt sẽ mở.');
+      if (receiptRef.current !== receipt) return;
+      // Print only after this receipt contains the server's accepted copy number.
+      flushSync(() => {
+        setPrintJob({ invoiceId, ...job });
+        setNotice(
+          `Đã ghi nhận lượt in #${job.printNumber} (${job.isCopy ? 'bản sao' : 'lần đầu'}). Hãy xác nhận trong hộp thoại in.`,
+        );
+      });
       window.print();
     } catch (error) {
-      setNotice(problemMessage(error));
+      if (receiptRef.current === receipt) setNotice(problemMessage(error));
     }
   };
   if (query.isPending) return <LoadingState />;
-  if (query.error) return <ErrorState message={problemMessage(query.error)} />;
+  if (query.error)
+    return <ErrorState message={problemMessage(query.error)} retry={() => void query.refetch()} />;
   const invoice = query.data;
   return (
     <>
@@ -530,12 +602,24 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
           ) : undefined
         }
       />
-      {notice ? <div className="info-banner">{notice}</div> : null}
-      <div className="invoice-layout">
+      {notice ? (
+        <div className="info-banner print:hidden" role="status">
+          {notice}
+        </div>
+      ) : null}
+      <div ref={receiptRef} className="invoice-layout">
         <Card className="invoice-paper">
-          <div className="invoice-title">
+          <div className="invoice-title flex-wrap gap-2">
             <span>KARAOKE NAM PHONG</span>
-            <StatusChip state="paid">PAID</StatusChip>
+            <StatusChip state="paid">Đã thanh toán</StatusChip>
+          </div>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <strong>{invoice.invoiceCode}</strong>
+            {!owner && printJob?.invoiceId === invoiceId ? (
+              <p className="invoice-print-mark font-semibold">
+                {printJob.isCopy ? 'BẢN SAO · ' : ''}Lượt in #{printJob.printNumber}
+              </p>
+            ) : null}
           </div>
           <dl>
             <div>
@@ -548,7 +632,7 @@ export function InvoiceDetailPage({ owner = false }: { owner?: boolean }) {
             </div>
             <div>
               <dt>Phương thức</dt>
-              <dd>{invoice.paymentMethod}</dd>
+              <dd>{invoice.paymentMethod === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}</dd>
             </div>
           </dl>
           <h3>Tiền phòng</h3>
@@ -617,8 +701,7 @@ export function InventoryPage() {
   });
   const products = useQuery({
     queryKey: ['products', 'inventory-read'],
-    queryFn: async () =>
-      requireData(await api.GET('/products', { params: { query: { active: true, limit: 100 } } })),
+    queryFn: ({ signal }) => listAllProducts({ active: true }, signal),
   });
   const categories = useQuery({
     queryKey: ['categories', 'inventory-read'],
@@ -668,7 +751,7 @@ export function InventoryPage() {
         </select>
       </div>
       <Card className="table-card">
-        <div className="data-table-wrap">
+        <TableScroll label="Tồn kho theo sản phẩm">
           <table className="data-table">
             <thead>
               <tr>
@@ -729,7 +812,7 @@ export function InventoryPage() {
               })}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
     </>
   );

@@ -73,7 +73,7 @@ export class ShiftsController {
     @Headers('idempotency-key') key: string,
     @Body() body: CloseShiftDto,
   ) {
-    return (await this.shifts.close(req.user, key, body.actualCashVnd)).body;
+    return (await this.shifts.close(req.user, key, body.actualCashVnd, body.previewToken)).body;
   }
   @Roles(Role.OWNER) @Get(':shiftId') @ApiOperation({ operationId: 'getShift' }) get(
     @Param('shiftId') id: string,

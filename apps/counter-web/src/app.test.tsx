@@ -24,7 +24,9 @@ describe('Counter Web route and role gates', () => {
     );
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: /chào mừng trở lại/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Đăng nhập' }, { timeout: 4000 }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 });

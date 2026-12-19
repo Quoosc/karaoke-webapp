@@ -1,7 +1,7 @@
 import type { components } from '@karaoke/api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import {
   Button,
@@ -14,11 +14,28 @@ import {
   Money,
   PageHeader,
   StatusChip,
+  SuccessNotice,
 } from '../components/ui';
+import { CounterIcon, type CounterIconName } from '../components/counter-icon';
 import { useAuth } from '../auth/use-auth';
 import { useCommandIntent } from '../hooks/use-command-intent';
-import { api, commandHeaders, problemCode, problemMessage, requireData } from '../lib/api';
-import { formatDateTime, formatMoney, roomStateLabel, toLocalDateTimeInput } from '../lib/format';
+import { listAllProducts } from '../lib/products';
+import { findPaidInvoice } from '../lib/invoice-pages';
+import {
+  api,
+  commandHeaders,
+  isAmbiguousNetworkError,
+  problemCode,
+  problemMessage,
+  requireData,
+} from '../lib/api';
+import {
+  formatDateTime,
+  formatMoney,
+  fromCounterDateTimeInput,
+  roomStateLabel,
+  toCounterDateTimeInput,
+} from '../lib/format';
 
 type RoomCard = components['schemas']['RoomCard'];
 type Product = components['schemas']['Product'];
@@ -27,7 +44,16 @@ type Checkout = components['schemas']['Checkout'];
 type PaymentMethod = components['schemas']['PaymentMethod'];
 type BillQuote = components['schemas']['BillQuote'];
 
+const roomIcons: Record<RoomCard['room']['state'], CounterIconName> = {
+  AVAILABLE: 'rooms',
+  IN_USE: 'mic',
+  CLEANING: 'sparkle',
+  MAINTENANCE: 'tool',
+};
+
 export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
+  const [params, setParams] = useSearchParams();
+  const focusedRoom = params.get('roomId');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState('ALL');
@@ -41,19 +67,18 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
   const commands = useCommandIntent();
 
   const roomsQuery = useQuery({
-    queryKey: ['rooms', 'map', readOnly],
+    queryKey: ['rooms', 'map', readOnly || Boolean(focusedRoom)],
     queryFn: async () =>
       requireData(
         await api.GET('/rooms/map', {
-          params: { query: { includeInactive: readOnly } },
+          params: { query: { includeInactive: readOnly || Boolean(focusedRoom) } },
         }),
       ),
     refetchInterval: 30_000,
   });
   const productsQuery = useQuery({
     queryKey: ['products', 'room-map-defaults'],
-    queryFn: async () =>
-      requireData(await api.GET('/products', { params: { query: { active: true, limit: 100 } } })),
+    queryFn: ({ signal }) => listAllProducts({ active: true }, signal),
   });
 
   const openMutation = useMutation({
@@ -65,8 +90,8 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
             params: { header: commandHeaders({ idempotent: true, idempotencyKey }) },
             body: {
               roomId: opening.room.id,
-              ...(checkInAt ? { checkInAt: new Date(checkInAt).toISOString() } : {}),
-              ...(expectedEndAt ? { expectedEndAt: new Date(expectedEndAt).toISOString() } : {}),
+              ...(checkInAt ? { checkInAt: fromCounterDateTimeInput(checkInAt) } : {}),
+              ...(expectedEndAt ? { expectedEndAt: fromCounterDateTimeInput(expectedEndAt) } : {}),
             },
           }),
         ),
@@ -109,95 +134,143 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
     );
 
   const rooms = roomsQuery.data.rooms.filter((card) => {
-    const matchesState = filter === 'ALL' || card.room.state === filter;
+    const matchesState = matchesRoomFilter(card, filter);
     const matchesType = roomType === 'ALL' || card.room.roomType === roomType;
     const matchesSearch = card.room.name
       .toLocaleLowerCase('vi')
       .includes(search.toLocaleLowerCase('vi'));
-    return matchesState && matchesType && matchesSearch;
+    return (
+      (!focusedRoom || card.room.id === focusedRoom) && matchesState && matchesType && matchesSearch
+    );
   });
 
   return (
     <>
-      <PageHeader
-        eyebrow={readOnly ? 'Giám sát trực tiếp' : 'Vận hành quầy'}
-        title="Sơ đồ phòng hát"
-        description={`Cập nhật từ máy chủ lúc ${formatDateTime(roomsQuery.data.serverTime)}`}
-        actions={
-          <input
-            className="input search-input"
-            placeholder="Tìm phòng…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        }
-      />
+      <h1 className="sr-only">Sơ đồ phòng hát</h1>
+      {focusedRoom && (
+        <Button className="button-secondary" onClick={() => setParams({})}>
+          Xem tất cả phòng
+        </Button>
+      )}
       {readOnly ? (
         <div className="info-banner">
           Chế độ giám sát — Chỉ Thu ngân đang vận hành ca mới có thể thay đổi phiên.
         </div>
       ) : null}
-      {error ? <div className="form-alert page-alert">{error}</div> : null}
-      <div className="filter-tabs" role="tablist" aria-label="Lọc trạng thái phòng">
-        {['ALL', 'AVAILABLE', 'IN_USE', 'CLEANING', 'MAINTENANCE'].map((state) => (
-          <button
-            key={state}
-            className={filter === state ? 'active' : ''}
-            onClick={() => setFilter(state)}
-          >
-            {state === 'ALL' ? 'Tất cả' : roomStateLabel(state)}
-            <span>
-              {
-                roomsQuery.data.rooms.filter((card) => state === 'ALL' || card.room.state === state)
-                  .length
-              }
-            </span>
-          </button>
-        ))}
+      {error && !opening && !cleaning ? (
+        <div className="form-alert page-alert" role="alert">
+          {error}
+        </div>
+      ) : null}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div className="filter-tabs mb-0! grow" role="group" aria-label="Lọc trạng thái phòng">
+          {['ALL', 'AVAILABLE', 'IN_USE', 'AWAITING_PAYMENT', 'CLEANING', 'MAINTENANCE'].map(
+            (state) => (
+              <button
+                key={state}
+                className={filter === state ? 'active' : ''}
+                aria-pressed={filter === state}
+                onClick={() => setFilter(state)}
+              >
+                {state === 'ALL'
+                  ? 'Tất cả'
+                  : state === 'AWAITING_PAYMENT'
+                    ? 'Chờ thanh toán'
+                    : roomStateLabel(state)}
+                <span>
+                  {roomsQuery.data.rooms.filter((card) => matchesRoomFilter(card, state)).length}
+                </span>
+              </button>
+            ),
+          )}
+        </div>
+        <input
+          className="input search-input min-h-9!"
+          type="search"
+          aria-label="Tìm phòng"
+          placeholder="Tìm phòng…"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
       </div>
-      <div className="filter-tabs compact" role="tablist" aria-label="Lọc loại phòng">
-        {['ALL', 'STANDARD', 'VIP'].map((value) => (
-          <button
-            key={value}
-            className={roomType === value ? 'active' : ''}
-            onClick={() => setRoomType(value)}
-          >
-            {value === 'ALL' ? 'Mọi loại phòng' : value}
-          </button>
-        ))}
+      <div className="room-type-toolbar">
+        <div className="filter-tabs compact" role="group" aria-label="Lọc loại phòng">
+          {['ALL', 'STANDARD', 'VIP'].map((value) => (
+            <button
+              key={value}
+              className={roomType === value ? 'active' : ''}
+              aria-pressed={roomType === value}
+              onClick={() => setRoomType(value)}
+            >
+              {value === 'ALL' ? 'Mọi loại phòng' : value === 'VIP' ? 'VIP' : 'Tiêu chuẩn'}
+            </button>
+          ))}
+        </div>
+        <p className="room-filter-count" role="status">
+          {rooms.length} phòng
+        </p>
       </div>
       {rooms.length ? (
-        <div className="room-grid">
+        <div className="room-map-grid">
           {rooms.map((card) => (
-            <Card key={card.room.id} className={`room-card room-${card.room.state.toLowerCase()}`}>
-              <div className="room-card-accent" />
+            <Card
+              key={card.room.id}
+              className="room-card"
+              data-room-state={
+                card.activeSession?.checkoutTimeOriginal ? 'AWAITING_PAYMENT' : card.room.state
+              }
+            >
               <div className="room-card-heading">
-                <div>
-                  <h2>{card.room.name}</h2>
-                  <small>{card.room.roomType}</small>
+                <div className="min-w-0">
+                  <h2 className="wrap-anywhere">{card.room.name}</h2>
+                  <small>{card.room.roomType === 'VIP' ? 'VIP' : 'Tiêu chuẩn'}</small>
                 </div>
-                <StatusChip state={card.room.state}>{roomStateLabel(card.room.state)}</StatusChip>
+                <div className="room-status">
+                  <span className="room-status-icon">
+                    <CounterIcon
+                      name={
+                        card.activeSession?.checkoutTimeOriginal
+                          ? 'receipt'
+                          : roomIcons[card.room.state]
+                      }
+                    />
+                  </span>
+                  {card.activeSession?.checkoutTimeOriginal ? (
+                    <StatusChip state="warning">Chờ thanh toán</StatusChip>
+                  ) : (
+                    <StatusChip state={card.room.state}>
+                      {roomStateLabel(card.room.state)}
+                    </StatusChip>
+                  )}
+                </div>
               </div>
               <div className="room-card-body">
                 {card.room.state === 'AVAILABLE' ? (
                   <>
                     <span>Sẵn sàng phục vụ</span>
-                    <Money value={card.room.hourlyRateVnd} />
-                    <small>/ giờ</small>
+                    <span className="room-rate">
+                      <Money value={card.room.hourlyRateVnd} /> / giờ
+                    </span>
                   </>
                 ) : card.activeSession ? (
                   <>
-                    <span>Phiên #{card.activeSession.sessionNo}</span>
-                    <strong>{formatDateTime(card.activeSession.checkInAt)}</strong>
-                    <small>
-                      {card.activeSession.checkoutTimeOriginal
-                        ? 'Đang chờ thanh toán'
-                        : 'Ước tính hiện tại'}
-                    </small>
-                    <Money value={card.currentEstimate?.finalTotalVnd || '0'} />
+                    <div className="flex w-full flex-wrap items-baseline justify-between gap-x-2">
+                      <span>Bắt đầu · #{card.activeSession.sessionNo}</span>
+                      <strong>{formatDateTime(card.activeSession.checkInAt)}</strong>
+                    </div>
                     {card.currentEstimate ? (
-                      <small>Tính lúc {formatDateTime(card.currentEstimate.calculatedAt)}</small>
-                    ) : null}
+                      <>
+                        <div className="flex w-full flex-wrap items-baseline justify-between gap-x-2">
+                          <span>Tạm tính</span>
+                          <Money value={card.currentEstimate.finalTotalVnd} />
+                        </div>
+                        <small>
+                          Tạm tính lúc {formatDateTime(card.currentEstimate.calculatedAt)}
+                        </small>
+                      </>
+                    ) : (
+                      <small>Chưa có tạm tính</small>
+                    )}
                   </>
                 ) : card.room.state === 'CLEANING' ? (
                   <>
@@ -227,7 +300,11 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
                   </Button>
                 ) : card.room.state === 'IN_USE' && card.activeSession ? (
                   <Button
-                    className="button-secondary"
+                    className={
+                      readOnly || card.activeSession.checkoutTimeOriginal
+                        ? 'button-secondary'
+                        : 'button-primary button-confirm'
+                    }
                     onClick={() =>
                       navigate(`${readOnly ? '/owner' : ''}/sessions/${card.activeSession?.id}`)
                     }
@@ -237,7 +314,10 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
                 ) : card.room.state === 'CLEANING' && !readOnly ? (
                   <Button
                     className="button-purple"
-                    onClick={() => setCleaning(card)}
+                    onClick={() => {
+                      setError('');
+                      setCleaning(card);
+                    }}
                     disabled={cleanMutation.isPending}
                   >
                     Dọn xong
@@ -257,6 +337,12 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
           detail="Thử thay đổi bộ lọc hoặc từ khóa tìm kiếm."
         />
       )}
+      <p className="mt-3 text-xs text-(--muted)">
+        Dữ liệu máy chủ:{' '}
+        <time dateTime={roomsQuery.data.serverTime}>
+          {formatDateTime(roomsQuery.data.serverTime)}
+        </time>
+      </p>
       <Modal
         open={Boolean(opening)}
         title={`Mở phòng — ${opening?.room.name || ''}`}
@@ -351,27 +437,52 @@ export function RoomMapPage({ readOnly = false }: { readOnly?: boolean }) {
         }
       >
         <p>Kiểm tra phòng và hàng hóa trước khi chuyển trạng thái.</p>
+        {error ? (
+          <div className="form-alert mt-3" role="alert">
+            {error}
+          </div>
+        ) : null}
       </Modal>
     </>
   );
 }
 
+function matchesRoomFilter(card: RoomCard, filter: string) {
+  if (filter === 'ALL') return true;
+  const awaitingPayment = Boolean(card.activeSession?.checkoutTimeOriginal);
+  if (filter === 'AWAITING_PAYMENT') return awaitingPayment;
+  if (filter === 'IN_USE' && awaitingPayment) return false;
+  return card.room.state === filter;
+}
+
 export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
-  const auth = useAuth();
   const { sessionId = '' } = useParams();
+  return <SessionWorkspace key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
+}
+
+function SessionWorkspace({ sessionId, readOnly }: { sessionId: string; readOnly: boolean }) {
+  const auth = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState<{ text: string } | null>(null);
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('ALL');
   const [transferOpen, setTransferOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [estimateQuote, setEstimateQuote] = useState<BillQuote | null>(null);
+  const estimateButtonRef = useRef<HTMLButtonElement>(null);
   const [returning, setReturning] = useState<{
     item: SessionDetail['items'][number];
     next: bigint;
   } | null>(null);
   const commands = useCommandIntent();
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(null), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
 
   useEffect(() => {
     const handleCheckoutShortcut = (event: KeyboardEvent) => {
@@ -401,18 +512,14 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
   });
   const productsQuery = useQuery({
     queryKey: ['products', search, categoryId],
-    queryFn: async () =>
-      requireData(
-        await api.GET('/products', {
-          params: {
-            query: {
-              ...(search ? { query: search } : {}),
-              ...(categoryId !== 'ALL' ? { categoryId } : {}),
-              active: true,
-              limit: 100,
-            },
-          },
-        }),
+    queryFn: ({ signal }) =>
+      listAllProducts(
+        {
+          active: true,
+          ...(search ? { query: search } : {}),
+          ...(categoryId !== 'ALL' ? { categoryId } : {}),
+        },
+        signal,
       ),
     enabled: !readOnly,
   });
@@ -436,13 +543,25 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
     void queryClient.invalidateQueries({ queryKey: ['session', sessionId] });
     void queryClient.invalidateQueries({ queryKey: ['rooms'] });
   };
-  const run = async (intent: string, operation: (idempotencyKey: string) => Promise<unknown>) => {
+  const run = async (
+    intent: string,
+    operation: (idempotencyKey: string) => Promise<unknown>,
+    successText?: string,
+  ) => {
     setError('');
+    setNotice(null);
     try {
       await commands.execute(intent, operation);
       refresh();
+      if (successText) setNotice({ text: successText });
     } catch (reason) {
       setError(problemMessage(reason));
+      if (
+        ['VERSION_MISMATCH', 'SESSION_NOT_ACTIVE', 'ALREADY_PAID'].includes(
+          problemCode(reason) ?? '',
+        )
+      )
+        refresh();
     }
   };
 
@@ -480,23 +599,24 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
       (card) => card.activeSession && card.activeSession.billingRootSessionId !== root.id,
     ) || [];
 
-  const addProduct = (product: Product) => {
-    const unit = product.units.find((candidate) => candidate.active);
-    if (!unit) return;
-    void run(`add-product:${product.id}`, async (idempotencyKey) =>
-      requireData(
-        await api.POST('/sessions/{sessionId}/items', {
-          params: {
-            path: { sessionId },
-            header: commandHeaders({
-              idempotent: true,
-              idempotencyKey,
-              version: root.version,
-            }),
-          },
-          body: { productId: product.id, productUnitId: unit.id, quantity: '1' },
-        }),
-      ),
+  const addProduct = (product: Product, unit: Product['units'][number]) => {
+    void run(
+      `add-product:${product.id}`,
+      async (idempotencyKey) =>
+        requireData(
+          await api.POST('/sessions/{sessionId}/items', {
+            params: {
+              path: { sessionId },
+              header: commandHeaders({
+                idempotent: true,
+                idempotencyKey,
+                version: root.version,
+              }),
+            },
+            body: { productId: product.id, productUnitId: unit.id, quantity: '1' },
+          }),
+        ),
+      `Đã thêm ${product.name}`,
     );
   };
 
@@ -558,28 +678,27 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
   return (
     <>
       <PageHeader
-        eyebrow={`Phiên #${root.sessionNo}`}
-        title={detail.segments.find((segment) => !segment.endedAt)?.roomName || 'Nhóm thanh toán'}
-        description={`Bắt đầu ${formatDateTime(root.checkInAt)} · ${detail.sessions.length} phiên trong nhóm`}
+        title={currentSegment?.roomName || 'Nhóm thanh toán'}
+        description={`Phiên #${root.sessionNo} · ${detail.sessions.length} phiên trong nhóm`}
         actions={<StatusChip state={root.status}>{root.status}</StatusChip>}
       />
-      {error ? <div className="form-alert page-alert">{error}</div> : null}
+      {error && !transferOpen && !mergeOpen ? (
+        <div className="form-alert page-alert" role="alert">
+          {error}
+        </div>
+      ) : null}
       {checkoutStarted ? (
         <div className="form-alert page-alert">
           Checkout đã bắt đầu. Thu ngân vẫn được sửa món, hàng trả, phương thức và thời gian trước
           khi tạo hóa đơn PAID; chuyển phòng và gộp phiên đã bị khóa.
         </div>
       ) : null}
-      <div className="session-layout">
-        <section className="product-workspace">
-          <Card className="session-summary-card">
+      <div className={`pos-layout ${readOnly ? 'pos-read-only' : ''}`}>
+        <div className="pos-summary min-w-0">
+          <Card className="session-summary-card" aria-label="Thông tin phiên">
             <div>
               <span>Giờ vào</span>
               <strong>{formatDateTime(root.checkInAt)}</strong>
-            </div>
-            <div>
-              <span>Giờ checkout gốc</span>
-              <strong>{formatDateTime(root.checkoutTimeOriginal)}</strong>
             </div>
             <div>
               <span>Loại phòng</span>
@@ -588,6 +707,212 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
             <div>
               <span>Đã sử dụng</span>
               <strong>{elapsedLabel}</strong>
+            </div>
+          </Card>
+        </div>
+        {!readOnly ? (
+          <section className="pos-products min-w-0" aria-label="Danh mục bán hàng">
+            <div className="section-heading">
+              <h2 className="sr-only">Thêm món</h2>
+              <input
+                className="input"
+                type="search"
+                aria-label="Tìm sản phẩm"
+                placeholder="Tìm sản phẩm…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+            <div className="filter-tabs" role="group" aria-label="Lọc danh mục sản phẩm">
+              <button
+                className={categoryId === 'ALL' ? 'active' : ''}
+                aria-pressed={categoryId === 'ALL'}
+                onClick={() => setCategoryId('ALL')}
+              >
+                Tất cả
+              </button>
+              {categoriesQuery.data?.data
+                ?.filter((category) => category.active)
+                .map((category) => (
+                  <button
+                    key={category.id}
+                    className={categoryId === category.id ? 'active' : ''}
+                    aria-pressed={categoryId === category.id}
+                    onClick={() => setCategoryId(category.id)}
+                  >
+                    {category.name}
+                  </button>
+                ))}
+            </div>
+            <SuccessNotice>
+              {notice ? (
+                <>
+                  <CounterIcon name="check" /> {notice.text}
+                </>
+              ) : null}
+            </SuccessNotice>
+            {productsQuery.isPending ? (
+              <LoadingState />
+            ) : productsQuery.error ? (
+              <ErrorState
+                message={problemMessage(productsQuery.error)}
+                retry={() => void productsQuery.refetch()}
+              />
+            ) : !productsQuery.data?.data.length ? (
+              <EmptyState
+                title="Không tìm thấy mặt hàng"
+                detail="Thử thay đổi từ khóa hoặc danh mục."
+              />
+            ) : (
+              <div className="product-grid">
+                {productsQuery.data?.data.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    available={inventoryQuery.data?.data?.find(
+                      (balance) => balance.productId === product.id,
+                    )}
+                    disabled={commands.isPending}
+                    onAdd={(unit) => addProduct(product, unit)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        ) : null}
+        <Card className="order-panel pos-order relative min-w-0">
+          <div className="order-panel-header">
+            <div>
+              <h2>Đơn hàng hiện tại</h2>
+            </div>
+            {checkoutStarted ? <StatusChip state="warning">Đang thanh toán</StatusChip> : null}
+          </div>
+          <div
+            className="order-lines"
+            tabIndex={detail.items.length ? 0 : undefined}
+            role="region"
+            aria-label="Các món trong đơn"
+          >
+            {detail.items.length ? (
+              detail.items.map((item) => (
+                <div className="order-line" key={item.id}>
+                  <div>
+                    <strong>{item.productName}</strong>
+                    <small>
+                      {item.default ? 'Hàng mặc định' : 'Đã thêm'} · {item.baseUnitName}
+                    </small>
+                  </div>
+                  {!readOnly ? (
+                    <QuantityControl
+                      key={`${item.id}:${item.quantityBaseUnits}`}
+                      value={item.quantityBaseUnits}
+                      disabled={commands.isPending}
+                      decreaseDisabled={item.stockPolicy === 'NON_RETURNABLE'}
+                      increaseStep={
+                        item.stockPolicy === 'BEER_SEALED_CASE'
+                          ? inventoryQuery.data?.data?.find(
+                              (row) => row.productId === item.productId,
+                            )?.sealedPackageSize
+                          : '1'
+                      }
+                      onSet={(next) => requestQuantity(item, next)}
+                    />
+                  ) : (
+                    <span>{item.quantityBaseUnits}</span>
+                  )}
+                  <span className="text-right">
+                    <Money value={item.unitPriceVnd} />
+                    <small className="block">/ {item.baseUnitName}</small>
+                  </span>
+                </div>
+              ))
+            ) : (
+              <EmptyState title="Chưa có mặt hàng" />
+            )}
+          </div>
+          <div className="billing-summary">
+            <div>
+              <span>Tiền phòng</span>
+              <strong>{formatMoney(detail.quote?.roomSubtotalRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Tiền hàng</span>
+              <strong>{formatMoney(detail.quote?.itemSubtotalRawVnd)}</strong>
+            </div>
+            <div>
+              <span>Phụ thu</span>
+              <strong>{formatMoney(detail.quote?.surchargeRawVnd)}</strong>
+            </div>
+            <div className="billing-total">
+              <span>Tổng máy chủ</span>
+              {detail.quote ? (
+                <Money value={detail.quote.finalTotalVnd} />
+              ) : (
+                <strong>Chưa có tạm tính</strong>
+              )}
+            </div>
+            {detail.quote ? (
+              <details className="in-flow-details">
+                <summary>Chi tiết báo giá · {formatDateTime(detail.quote.calculatedAt)}</summary>
+                <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs">
+                  <dt>Trước làm tròn</dt>
+                  <dd>{formatMoney(detail.quote.preRoundTotalRawVnd)}</dd>
+                  <dt>Điều chỉnh làm tròn</dt>
+                  <dd>{formatMoney(detail.quote.roundingAdjustmentRawVnd)}</dd>
+                </dl>
+              </details>
+            ) : null}
+          </div>
+          {!readOnly ? (
+            <div className="grid grid-cols-2 gap-2 px-4 py-4 sm:grid-cols-3">
+              <Button
+                className="button-secondary"
+                onClick={() => {
+                  setError('');
+                  setTransferOpen(true);
+                }}
+                disabled={checkoutStarted || commands.isPending}
+                title={checkoutStarted ? 'Không thể chuyển phòng sau khi checkout bắt đầu' : ''}
+              >
+                Chuyển phòng
+              </Button>
+              <Button
+                className="button-secondary"
+                onClick={() => {
+                  setError('');
+                  setMergeOpen(true);
+                }}
+                disabled={checkoutStarted || commands.isPending}
+                title={checkoutStarted ? 'Không thể gộp phiên sau khi checkout bắt đầu' : ''}
+              >
+                Gộp phiên
+              </Button>
+              <Button
+                className="button-secondary"
+                ref={estimateButtonRef}
+                onClick={estimate}
+                disabled={checkoutStarted || commands.isPending}
+                title={checkoutStarted ? 'Checkout replay dùng mốc thời gian đã lưu' : ''}
+              >
+                Tạm tính
+              </Button>
+              <Button
+                className="button-primary col-span-full"
+                onClick={checkout}
+                disabled={commands.isPending}
+                data-checkout-command
+              >
+                {checkoutStarted ? 'Tiếp tục thanh toán (F9)' : 'Tính tiền (F9)'}
+              </Button>
+            </div>
+          ) : null}
+        </Card>
+        <details className="pos-history in-flow-details min-w-0" open={readOnly || undefined}>
+          <summary>Chi tiết phiên và lịch sử phòng</summary>
+          <Card className="session-summary-card" aria-label="Thông tin bổ sung của phiên">
+            <div>
+              <span>Giờ checkout gốc</span>
+              <strong>{formatDateTime(root.checkoutTimeOriginal)}</strong>
             </div>
             <div>
               <span>Ca / ngày kinh doanh</span>
@@ -603,7 +928,9 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
             </div>
             <div>
               <span>Giờ kết thúc dự kiến</span>
-              <strong>{formatDateTime(root.expectedEndAt) || 'Không đặt'}</strong>
+              <strong>
+                {root.expectedEndAt ? formatDateTime(root.expectedEndAt) : 'Không đặt'}
+              </strong>
             </div>
             <div>
               <span>Phiên gộp</span>
@@ -628,224 +955,78 @@ export function SessionPage({ readOnly = false }: { readOnly?: boolean }) {
               </div>
             ))}
           </Card>
-          {!readOnly ? (
-            <>
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Danh mục bán hàng</p>
-                  <h2>Thêm món</h2>
-                </div>
-                <input
-                  className="input search-input"
-                  placeholder="Tìm sản phẩm…"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </div>
-              <div className="filter-tabs" role="tablist" aria-label="Lọc danh mục sản phẩm">
-                <button
-                  className={categoryId === 'ALL' ? 'active' : ''}
-                  onClick={() => setCategoryId('ALL')}
-                >
-                  Tất cả
-                </button>
-                {categoriesQuery.data?.data
-                  ?.filter((category) => category.active)
-                  .map((category) => (
-                    <button
-                      key={category.id}
-                      className={categoryId === category.id ? 'active' : ''}
-                      onClick={() => setCategoryId(category.id)}
-                    >
-                      {category.name}
-                    </button>
-                  ))}
-              </div>
-              {productsQuery.isPending ? (
-                <LoadingState />
-              ) : (
-                <div className="product-grid">
-                  {productsQuery.data?.data.map((product) => (
-                    <ProductCard
-                      key={product.id}
-                      product={product}
-                      available={inventoryQuery.data?.data?.find(
-                        (balance) => balance.productId === product.id,
-                      )}
-                      disabled={commands.isPending}
-                      onAdd={() => addProduct(product)}
-                    />
-                  ))}
-                </div>
-              )}
-            </>
-          ) : null}
-        </section>
-        <Card className="order-panel">
-          <div className="order-panel-header">
-            <div>
-              <p className="eyebrow">Đơn hàng hiện tại</p>
-              <h2>Chi tiết phiên</h2>
-            </div>
-            {checkoutStarted ? <StatusChip state="warning">Đang thanh toán</StatusChip> : null}
-          </div>
-          <div className="order-lines">
-            {detail.items.length ? (
-              detail.items.map((item) => (
-                <div className="order-line" key={item.id}>
-                  <div>
-                    <strong>{item.productName}</strong>
-                    <small>
-                      {item.default ? 'Hàng mặc định' : 'Đã thêm'} · {item.baseUnitName}
-                    </small>
-                  </div>
-                  {!readOnly ? (
-                    <QuantityControl
-                      key={`${item.id}:${item.quantityBaseUnits}`}
-                      value={item.quantityBaseUnits}
-                      disabled={commands.isPending}
-                      decreaseDisabled={item.stockPolicy === 'NON_RETURNABLE'}
-                      onSet={(next) => requestQuantity(item, next)}
-                    />
-                  ) : (
-                    <span>{item.quantityBaseUnits}</span>
-                  )}
-                  <Money value={item.unitPriceVnd} />
-                </div>
-              ))
-            ) : (
-              <EmptyState title="Chưa có mặt hàng" />
-            )}
-          </div>
-          <div className="billing-summary">
-            <div>
-              <span>Tiền phòng</span>
-              <strong>{formatMoney(detail.quote?.roomSubtotalRawVnd)}</strong>
-            </div>
-            <div>
-              <span>Tiền hàng</span>
-              <strong>{formatMoney(detail.quote?.itemSubtotalRawVnd)}</strong>
-            </div>
-            <div>
-              <span>Phụ thu</span>
-              <strong>{formatMoney(detail.quote?.surchargeRawVnd)}</strong>
-            </div>
-            <div>
-              <span>Tạm tính trước làm tròn</span>
-              <strong>{formatMoney(detail.quote?.preRoundTotalRawVnd)}</strong>
-            </div>
-            <div>
-              <span>Điều chỉnh làm tròn</span>
-              <strong>{formatMoney(detail.quote?.roundingAdjustmentRawVnd)}</strong>
-            </div>
-            <div className="billing-total">
-              <span>Tổng máy chủ</span>
-              <Money value={detail.quote?.finalTotalVnd || '0'} />
-            </div>
-          </div>
-          {!readOnly ? (
-            <div className="sticky-actions">
-              <Button
-                className="button-secondary"
-                onClick={() => setTransferOpen(true)}
-                disabled={checkoutStarted}
-                title={checkoutStarted ? 'Không thể chuyển phòng sau khi checkout bắt đầu' : ''}
-              >
-                Chuyển phòng
-              </Button>
-              <Button
-                className="button-secondary"
-                onClick={() => setMergeOpen(true)}
-                disabled={checkoutStarted}
-                title={checkoutStarted ? 'Không thể gộp phiên sau khi checkout bắt đầu' : ''}
-              >
-                Gộp phiên
-              </Button>
-              <Button
-                className="button-secondary"
-                onClick={estimate}
-                disabled={checkoutStarted || commands.isPending}
-                title={checkoutStarted ? 'Checkout replay dùng mốc thời gian đã lưu' : ''}
-              >
-                Tạm tính
-              </Button>
-              <Button
-                className="button-primary"
-                onClick={checkout}
-                disabled={commands.isPending}
-                data-checkout-command
-              >
-                {checkoutStarted ? 'Tiếp tục thanh toán (F9)' : 'Tính tiền (F9)'}
-              </Button>
-            </div>
-          ) : null}
-        </Card>
+        </details>
       </div>
-      <SelectionModal
-        open={transferOpen}
-        title="Chuyển phòng"
-        items={availableRooms.map((card) => ({
-          id: card.room.id,
-          label: card.room.name,
-          detail: formatMoney(card.room.hourlyRateVnd),
-        }))}
-        onClose={() => setTransferOpen(false)}
-        pending={commands.isPending}
-        onSelect={(targetRoomId) =>
-          void run(`transfer:${targetRoomId}`, async (idempotencyKey) => {
-            requireData(
-              await api.POST('/sessions/{sessionId}/transfer', {
-                params: {
-                  path: { sessionId },
-                  header: commandHeaders({
-                    idempotent: true,
-                    idempotencyKey,
-                    version: root.version,
-                  }),
-                },
-                body: { targetRoomId },
-              }),
-            );
-            setTransferOpen(false);
-          })
-        }
-      />
-      <SelectionModal
-        open={mergeOpen}
-        title="Gộp nhóm thanh toán"
-        items={mergeCandidates.flatMap((card) => {
-          const session = card.activeSession;
-          return session
-            ? [{ id: session.id, label: card.room.name, detail: `Phiên #${session.sessionNo}` }]
-            : [];
-        })}
-        onClose={() => setMergeOpen(false)}
-        pending={commands.isPending}
-        onSelect={(sourceSessionId) => {
-          const source = mergeCandidates.find(
-            (card) => card.activeSession?.id === sourceSessionId,
-          )?.activeSession;
-          if (!source) return;
-          void run(`merge:${sourceSessionId}`, async (idempotencyKey) => {
-            requireData(
-              await api.POST('/sessions/{sessionId}/merge', {
-                params: {
-                  path: { sessionId },
-                  header: commandHeaders({
-                    idempotent: true,
-                    idempotencyKey,
-                    version: root.version,
-                  }),
-                },
-                body: { sourceSessionId, sourceVersion: source.version },
-              }),
-            );
-            setMergeOpen(false);
-          });
-        }}
-      />
+      {transferOpen ? (
+        <SelectionModal
+          title="Chuyển phòng"
+          error={error}
+          items={availableRooms.map((card) => ({
+            id: card.room.id,
+            label: card.room.name,
+            detail: formatMoney(card.room.hourlyRateVnd),
+          }))}
+          onClose={() => setTransferOpen(false)}
+          pending={commands.isPending}
+          onSelect={(targetRoomId) =>
+            void run(`transfer:${targetRoomId}`, async (idempotencyKey) => {
+              requireData(
+                await api.POST('/sessions/{sessionId}/transfer', {
+                  params: {
+                    path: { sessionId },
+                    header: commandHeaders({
+                      idempotent: true,
+                      idempotencyKey,
+                      version: root.version,
+                    }),
+                  },
+                  body: { targetRoomId },
+                }),
+              );
+              setTransferOpen(false);
+            })
+          }
+        />
+      ) : null}
+      {mergeOpen ? (
+        <SelectionModal
+          title="Gộp nhóm thanh toán"
+          error={error}
+          items={mergeCandidates.flatMap((card) => {
+            const session = card.activeSession;
+            return session
+              ? [{ id: session.id, label: card.room.name, detail: `Phiên #${session.sessionNo}` }]
+              : [];
+          })}
+          onClose={() => setMergeOpen(false)}
+          pending={commands.isPending}
+          onSelect={(sourceSessionId) => {
+            const source = mergeCandidates.find(
+              (card) => card.activeSession?.id === sourceSessionId,
+            )?.activeSession;
+            if (!source) return;
+            void run(`merge:${sourceSessionId}`, async (idempotencyKey) => {
+              requireData(
+                await api.POST('/sessions/{sessionId}/merge', {
+                  params: {
+                    path: { sessionId },
+                    header: commandHeaders({
+                      idempotent: true,
+                      idempotencyKey,
+                      version: root.version,
+                    }),
+                  },
+                  body: { sourceSessionId, sourceVersion: source.version },
+                }),
+              );
+              setMergeOpen(false);
+            });
+          }}
+        />
+      ) : null}
       <Modal
         open={Boolean(estimateQuote)}
+        returnFocusRef={estimateButtonRef}
         title="Tạm tính từ máy chủ"
         {...(estimateQuote
           ? { description: `Mốc tính: ${formatDateTime(estimateQuote.cutoffAt)}` }
@@ -920,8 +1101,15 @@ function ProductCard({
   product: Product;
   available: components['schemas']['InventoryBalanceView'] | undefined;
   disabled: boolean;
-  onAdd: () => void;
+  onAdd: (unit: Product['units'][number]) => void;
 }) {
+  const unit = product.units.find(
+    (entry) =>
+      entry.active &&
+      entry.canAllocateToRoom &&
+      (product.stockPolicy !== 'BEER_SEALED_CASE' || entry.sealedPackage),
+  );
+  const baseName = product.units.find((entry) => entry.base)?.unitName ?? 'đơn vị cơ sở';
   const availability =
     product.stockPolicy === 'NOT_TRACKED'
       ? 'Không theo dõi tồn'
@@ -929,10 +1117,22 @@ function ProductCard({
         ? `${available.sealedPackagesAvailable} kiện kín · ${available.mainStockBaseUnits} ${available.baseUnitName}`
         : `${available?.mainStockBaseUnits ?? '0'} ${available?.baseUnitName ?? 'đơn vị'} ở kho chính`;
   return (
-    <button type="button" className="product-card" onClick={onAdd} disabled={disabled}>
+    <button
+      type="button"
+      className="product-card"
+      onClick={() => unit && onAdd(unit)}
+      disabled={disabled || !unit}
+    >
       <span>{product.sku}</span>
       <strong>{product.name}</strong>
-      <Money value={product.salePricePerBaseUnitVnd} />
+      <span>
+        <Money value={product.salePricePerBaseUnitVnd} /> / {baseName}
+      </span>
+      <small>
+        {unit
+          ? `Thêm 1 ${unit.unitName}${unit.factorToBase !== '1' ? ` · ${unit.factorToBase} ${baseName}` : ''}`
+          : 'Chưa có đơn vị được cấp phòng'}
+      </small>
       <small>{availability}</small>
     </button>
   );
@@ -942,16 +1142,23 @@ function QuantityControl({
   value,
   disabled,
   decreaseDisabled,
+  increaseStep,
   onSet,
 }: {
   value: string;
   disabled: boolean;
   decreaseDisabled: boolean;
+  increaseStep: string | null | undefined;
   onSet: (next: bigint) => void;
 }) {
   const [draft, setDraft] = useState(value);
+  const cancelBlur = useRef(false);
 
   const commit = () => {
+    if (cancelBlur.current) {
+      cancelBlur.current = false;
+      return;
+    }
     if (!/^\d+$/.test(draft)) {
       setDraft(value);
       return;
@@ -980,6 +1187,7 @@ function QuantityControl({
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
           if (event.key === 'Escape') {
+            cancelBlur.current = true;
             setDraft(value);
             event.currentTarget.blur();
           }
@@ -987,8 +1195,8 @@ function QuantityControl({
       />
       <button
         type="button"
-        onClick={() => onSet(BigInt(value) + 1n)}
-        disabled={disabled}
+        onClick={() => increaseStep && onSet(BigInt(value) + BigInt(increaseStep))}
+        disabled={disabled || !increaseStep}
         aria-label="Tăng số lượng"
       >
         +
@@ -1034,45 +1242,38 @@ function QuoteBreakdown({ quote }: { quote: BillQuote | null }) {
 }
 
 function SelectionModal({
-  open,
   title,
+  error,
   items,
   onClose,
   onSelect,
   pending,
 }: {
-  open: boolean;
   title: string;
+  error: string;
   items: { id: string; label: string; detail: string }[];
   onClose: () => void;
   onSelect: (id: string) => void;
   pending: boolean;
 }) {
   const [selectedId, setSelectedId] = useState('');
-  const close = () => {
-    setSelectedId('');
-    onClose();
-  };
+  const selection = items.find((item) => item.id === selectedId);
   return (
     <Modal
-      open={open}
+      open
       title={title}
       description="Hệ thống sẽ kiểm tra lại trạng thái và phiên bản sau khi khóa dữ liệu."
-      onClose={close}
+      onClose={onClose}
       busy={pending}
       footer={
         <>
-          <Button className="button-secondary" onClick={close} disabled={pending}>
+          <Button className="button-secondary" onClick={onClose} disabled={pending}>
             Hủy
           </Button>
           <Button
             className="button-primary"
-            disabled={!selectedId || pending}
-            onClick={() => {
-              const selection = selectedId;
-              setSelectedId('');
-              onSelect(selection);
-            }}
+            disabled={!selection || pending}
+            onClick={() => selection && onSelect(selection.id)}
           >
             {pending ? 'Đang xác nhận…' : 'Xác nhận thao tác'}
           </Button>
@@ -1084,7 +1285,10 @@ function SelectionModal({
           items.map((item) => (
             <button
               key={item.id}
+              type="button"
               className={selectedId === item.id ? 'active' : ''}
+              aria-pressed={selectedId === item.id}
+              disabled={pending}
               onClick={() => setSelectedId(item.id)}
             >
               <strong>{item.label}</strong>
@@ -1096,12 +1300,21 @@ function SelectionModal({
           <EmptyState title="Không có lựa chọn hợp lệ" />
         )}
       </div>
+      {error ? (
+        <p className="form-alert mt-3" role="alert">
+          {error}
+        </p>
+      ) : null}
     </Modal>
   );
 }
 
 export function CheckoutPage() {
   const { sessionId = '' } = useParams();
+  return <SessionCheckout key={sessionId} sessionId={sessionId} />;
+}
+
+function SessionCheckout({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [method, setMethod] = useState<PaymentMethod | null>(null);
@@ -1122,9 +1335,14 @@ export function CheckoutPage() {
           const current = requireData(
             await api.GET('/sessions/{sessionId}', { params: { path: { sessionId } } }),
           );
+          if (current.root.status === 'COMPLETED') {
+            const receipt = await findPaidInvoice(current.root.id);
+            if (!receipt) throw new Error('Không tìm thấy hóa đơn của phiên đã kết thúc.');
+            return { receipt };
+          }
           checkoutAttempt.current = { key: idempotencyKey, version: current.root.version };
         }
-        return requireData(
+        const next = requireData(
           await api.POST('/sessions/{sessionId}/checkout', {
             params: {
               path: { sessionId },
@@ -1136,8 +1354,12 @@ export function CheckoutPage() {
             },
           }),
         );
+        return { next };
       }),
-    onSuccess: loadCheckout,
+    onSuccess: (result) => {
+      if (result.receipt) setInvoice(result.receipt);
+      else loadCheckout(result.next);
+    },
     onError: (reason) => setError(problemMessage(reason)),
   });
 
@@ -1151,9 +1373,9 @@ export function CheckoutPage() {
     );
     setCheckout(next);
     setMethod(next.paymentMethod);
-    setAdjustedCheckInAt(toLocalDateTimeInput(next.session.checkInAt));
+    setAdjustedCheckInAt(toCounterDateTimeInput(next.session.checkInAt));
     setAdjustedCheckoutTime(
-      next.session.checkoutTime ? toLocalDateTimeInput(next.session.checkoutTime) : '',
+      next.session.checkoutTime ? toCounterDateTimeInput(next.session.checkoutTime) : '',
     );
   }
 
@@ -1189,8 +1411,8 @@ export function CheckoutPage() {
 
   const adjustTime = async () => {
     if (!currentCheckout || !adjustedCheckInAt || !adjustedCheckoutTime) return;
-    const checkInAt = new Date(adjustedCheckInAt).toISOString();
-    const checkoutTime = new Date(adjustedCheckoutTime).toISOString();
+    const checkInAt = fromCounterDateTimeInput(adjustedCheckInAt);
+    const checkoutTime = fromCounterDateTimeInput(adjustedCheckoutTime);
     const body = {
       ...(checkInAt !== currentCheckout.session.checkInAt ? { checkInAt } : {}),
       ...(checkoutTime !== currentCheckout.session.checkoutTime ? { checkoutTime } : {}),
@@ -1228,7 +1450,8 @@ export function CheckoutPage() {
     if (!currentCheckout || !method) return;
     setError('');
     try {
-      const paid = await commands.execute('confirm-payment', async (idempotencyKey) =>
+      const intent = `confirm-payment:${currentCheckout.session.version}:${method}:${currentCheckout.quote.finalTotalVnd}`;
+      const paid = await commands.execute(intent, async (idempotencyKey) =>
         requireData(
           await api.POST('/sessions/{sessionId}/payment', {
             params: {
@@ -1252,6 +1475,23 @@ export function CheckoutPage() {
       void queryClient.invalidateQueries();
     } catch (reason) {
       setConfirmOpen(false);
+      if (isAmbiguousNetworkError(reason) || problemCode(reason) === 'ALREADY_PAID') {
+        try {
+          const latest = requireData(
+            await api.GET('/sessions/{sessionId}', { params: { path: { sessionId } } }),
+          );
+          if (latest.root.status === 'COMPLETED') {
+            const receipt = await findPaidInvoice(latest.root.id);
+            if (receipt) {
+              setInvoice(receipt);
+              void queryClient.invalidateQueries();
+              return;
+            }
+          }
+        } catch {
+          // Keep the original command available for a deliberate retry after reconnect.
+        }
+      }
       if (['TOTAL_CHANGED', 'VERSION_MISMATCH'].includes(problemCode(reason) ?? '')) {
         try {
           const latest = requireData(
@@ -1285,53 +1525,25 @@ export function CheckoutPage() {
     }
   };
 
-  const printInvoice = async () => {
-    if (!invoice) return;
-    setError('');
-    try {
-      await commands.execute(`print:${invoice.id}`, async (idempotencyKey) =>
-        requireData(
-          await api.POST('/invoices/{invoiceId}/print', {
-            params: {
-              path: { invoiceId: invoice.id },
-              header: commandHeaders({ idempotent: true, idempotencyKey }),
-            },
-          }),
-        ),
-      );
-      window.print();
-    } catch (reason) {
-      setError(problemMessage(reason));
-    }
-  };
-
-  if (!currentCheckout)
-    return startMutation.isError ? (
-      <ErrorState message={error} retry={() => startMutation.mutate()} />
-    ) : (
-      <LoadingState label="Đang lấy tổng checkout từ máy chủ…" />
-    );
-
   if (invoice) {
     return (
       <Card className="success-card">
-        <span className="success-mark">✓</span>
-        <p className="eyebrow">Thanh toán hoàn tất</p>
-        <h1>{invoice.invoiceCode}</h1>
+        <span className="success-mark">
+          <CounterIcon name="check" width="32" height="32" />
+        </span>
+        <h1>Thanh toán hoàn tất</h1>
+        <p>
+          Mã hóa đơn: <strong>{invoice.invoiceCode}</strong>
+        </p>
         <Money value={invoice.totalVnd} className="success-total" />
-        <StatusChip state="paid">PAID · {invoice.paymentMethod}</StatusChip>
+        <StatusChip state="paid">
+          Đã thanh toán · {invoice.paymentMethod === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}
+        </StatusChip>
         <p>Hóa đơn đã bất biến; phòng liên quan chuyển sang trạng thái đang dọn.</p>
         {error ? <div className="form-alert">{error}</div> : null}
         <div className="success-actions">
-          <Button
-            className="button-secondary"
-            onClick={() => void printInvoice()}
-            disabled={commands.isPending}
-          >
-            {commands.pendingIntent?.startsWith('print:') ? 'Đang ghi nhận bản in…' : 'In hóa đơn'}
-          </Button>
           <Button className="button-secondary" onClick={() => navigate(`/invoices/${invoice.id}`)}>
-            Xem hóa đơn
+            Xem và in hóa đơn
           </Button>
           <Button className="button-primary" onClick={() => navigate('/rooms')}>
             Về sơ đồ phòng
@@ -1341,16 +1553,32 @@ export function CheckoutPage() {
     );
   }
 
+  if (!currentCheckout)
+    return startMutation.isError ? (
+      <ErrorState message={error} retry={() => startMutation.mutate()} />
+    ) : (
+      <LoadingState label="Đang lấy tổng checkout từ máy chủ…" />
+    );
+
   return (
-    <>
+    <div className="checkout-layout">
+      <Link
+        to={`/sessions/${sessionId}`}
+        className="mb-3 inline-flex items-center gap-2 text-sm font-bold text-counter-active hover:underline"
+      >
+        <CounterIcon name="arrow" className="rotate-180" /> Quay lại phiên
+      </Link>
       <PageHeader
-        eyebrow="Checkout"
         title="Xác nhận thanh toán"
-        description="Tổng tiền luôn lấy từ máy chủ và chỉ làm tròn một lần."
+        description={`Phiên #${currentCheckout.session.sessionNo} · Báo giá lúc ${formatDateTime(currentCheckout.quote.calculatedAt)}`}
       />
-      {error ? <div className="form-alert page-alert">{error}</div> : null}
-      <div className="checkout-layout">
-        <Card className="checkout-breakdown">
+      {error ? (
+        <div className="form-alert page-alert" role="alert">
+          {error}
+        </div>
+      ) : null}
+      <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(16rem,0.78fr)]">
+        <Card className="checkout-breakdown min-w-0 md:col-start-1 md:row-start-1">
           <h2>Chi tiết tính tiền</h2>
           <div>
             <span>Tiền phòng</span>
@@ -1376,11 +1604,72 @@ export function CheckoutPage() {
             <span>Khách cần trả</span>
             <Money value={currentCheckout.quote.finalTotalVnd} />
           </div>
-          <div className="checkout-time-adjustment">
-            <Field
-              label="Giờ vào hiệu lực"
-              hint="Điều chỉnh được máy chủ kiểm tra theo giới hạn của hợp đồng."
-            >
+        </Card>
+        <section
+          className="grid min-w-0 gap-3 md:col-start-2 md:row-span-2 md:row-start-1"
+          aria-label="Thu tiền"
+        >
+          <Card className="min-w-0">
+            <h2>Phương thức thanh toán</h2>
+            <div className="payment-methods" role="group" aria-label="Phương thức thanh toán">
+              {(['CASH', 'BANK_TRANSFER'] as PaymentMethod[]).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={method === value}
+                  onClick={() => void selectMethod(value)}
+                  disabled={commands.isPending}
+                >
+                  <strong className="flex items-center justify-between gap-2">
+                    {value === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}
+                    {method === value ? <CounterIcon name="check" width="16" height="16" /> : null}
+                  </strong>
+                  <small>
+                    {value === 'CASH' ? 'Kiểm đếm tại quầy' : 'Kiểm tra đã nhận đủ tiền'}
+                  </small>
+                </button>
+              ))}
+            </div>
+          </Card>
+          <div className="checkout-amount grid gap-1 rounded-counter px-4 py-4 text-white">
+            <span className="text-xs font-semibold tracking-wide uppercase">Số tiền cần nhận</span>
+            <Money className="text-2xl" value={currentCheckout.quote.finalTotalVnd} />
+            <span className="text-sm">
+              {method === 'CASH'
+                ? 'Tiền mặt'
+                : method === 'BANK_TRANSFER'
+                  ? 'Chuyển khoản'
+                  : 'Chưa chọn phương thức'}
+            </span>
+          </div>
+          <p className="irreversible-warning">
+            <b>Không thể hoàn tác.</b> Xác nhận sẽ tạo hóa đơn, ghi nhận bán hàng và hoàn tất nhóm
+            phiên.
+          </p>
+          <Button
+            className="button-primary button-confirm button-wide"
+            onClick={() => setConfirmOpen(true)}
+            disabled={commands.isPending || !method}
+          >
+            {commands.pendingIntent?.startsWith('payment-method:')
+              ? 'Đang lưu phương thức…'
+              : 'Xác nhận đã nhận đủ'}
+          </Button>
+          <Button
+            className="button-secondary button-wide"
+            onClick={() => navigate(`/sessions/${sessionId}`)}
+            disabled={commands.isPending}
+          >
+            Quay lại chỉnh sửa món / hàng trả
+          </Button>
+        </section>
+        <Card className="min-w-0 md:col-start-1 md:row-start-2">
+          <h2>Điều chỉnh thời gian</h2>
+          <p className="mb-2 text-sm text-[var(--muted)]">
+            Mốc chốt giờ gốc: {formatDateTime(currentCheckout.session.checkoutTimeOriginal)}
+          </p>
+          <div className="grid items-end gap-x-3 min-[520px]:max-md:grid-cols-2 xl:grid-cols-2">
+            <Field label="Giờ vào hiệu lực">
               <input
                 className="input"
                 type="datetime-local"
@@ -1389,10 +1678,7 @@ export function CheckoutPage() {
                 onChange={(event) => setAdjustedCheckInAt(event.target.value)}
               />
             </Field>
-            <Field
-              label="Giờ checkout hiệu lực"
-              hint={`Mốc gốc: ${formatDateTime(currentCheckout.session.checkoutTimeOriginal)}`}
-            >
+            <Field label="Giờ chốt hiệu lực">
               <input
                 className="input"
                 type="datetime-local"
@@ -1402,7 +1688,7 @@ export function CheckoutPage() {
               />
             </Field>
             <Button
-              className="button-secondary"
+              className="button-secondary col-span-full justify-self-start"
               onClick={() => void adjustTime()}
               disabled={commands.isPending || !adjustedCheckInAt || !adjustedCheckoutTime}
             >
@@ -1410,50 +1696,13 @@ export function CheckoutPage() {
             </Button>
           </div>
         </Card>
-        <Card className="payment-card">
-          <p className="eyebrow">Phương thức</p>
-          <h2>Đã nhận đủ tiền?</h2>
-          <div className="payment-methods">
-            {(['CASH', 'BANK_TRANSFER'] as PaymentMethod[]).map((value) => (
-              <button
-                key={value}
-                className={method === value ? 'active' : ''}
-                onClick={() => void selectMethod(value)}
-                disabled={commands.isPending}
-              >
-                <span>{value === 'CASH' ? '₫' : '⇄'}</span>
-                <strong>{value === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}</strong>
-                <small>
-                  {value === 'CASH' ? 'Đã kiểm đếm tại quầy' : 'Thu ngân tự xác nhận đã nhận đủ'}
-                </small>
-              </button>
-            ))}
-          </div>
-          <div className="irreversible-warning">
-            <b>Không thể hoàn tác.</b> Thao tác tạo hóa đơn PAID, ghi nhận bán hàng và hoàn tất nhóm
-            phiên.
-          </div>
-          <Button
-            className="button-secondary button-wide"
-            onClick={() => navigate(`/sessions/${sessionId}`)}
-            disabled={commands.isPending}
-          >
-            Quay lại chỉnh sửa món / hàng trả
-          </Button>
-          <Button
-            className="button-primary button-wide"
-            onClick={() => setConfirmOpen(true)}
-            disabled={commands.isPending || !method}
-          >
-            Xác nhận đã nhận đủ
-          </Button>
-        </Card>
       </div>
       <Modal
         open={confirmOpen}
+        className="checkout-confirmation"
         title="Xác nhận tạo hóa đơn PAID"
         description="Đây là thao tác bất biến và không thể hoàn tác trong phạm vi V1."
-        busy={commands.pendingIntent === 'confirm-payment'}
+        busy={commands.pendingIntent?.startsWith('confirm-payment:') ?? false}
         onClose={() => setConfirmOpen(false)}
         footer={
           <>
@@ -1465,11 +1714,11 @@ export function CheckoutPage() {
               Kiểm tra lại
             </Button>
             <Button
-              className="button-primary"
+              className="button-primary button-confirm"
               onClick={() => void confirm()}
-              disabled={commands.pendingIntent === 'confirm-payment'}
+              disabled={commands.pendingIntent?.startsWith('confirm-payment:')}
             >
-              {commands.pendingIntent === 'confirm-payment'
+              {commands.pendingIntent?.startsWith('confirm-payment:')
                 ? 'Đang xác nhận trên máy chủ…'
                 : `Đã nhận đủ ${formatMoney(currentCheckout.quote.finalTotalVnd)}`}
             </Button>
@@ -1477,10 +1726,10 @@ export function CheckoutPage() {
         }
       >
         <QuoteBreakdown quote={currentCheckout.quote} />
-        <p>
+        <p className="mt-3 text-sm">
           Phương thức: <strong>{method === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}</strong>
         </p>
       </Modal>
-    </>
+    </div>
   );
 }

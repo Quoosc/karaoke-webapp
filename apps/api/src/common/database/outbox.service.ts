@@ -17,7 +17,11 @@ export type OutboxAppend = {
 export class OutboxService {
   constructor(private readonly prisma: PrismaService) {}
 
-  append(tx: TransactionClient, event: OutboxAppend) {
+  async append(tx: TransactionClient, event: OutboxAppend) {
+    // Use the two-int advisory namespace, separate from the one-bigint business locks.
+    // Acquire only after business row locks and before INSERT allocates its identity.
+    // PostgreSQL holds this lock through commit/rollback. Readers never wait on a gap.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(75202508, 1)`;
     return tx.outboxEvent.create({
       data: {
         eventId: event.eventId,

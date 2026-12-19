@@ -301,6 +301,8 @@ An opening-cash edit locks the open shift, verifies that no paid invoice referen
 
 Unique `(product_id, unit_id)`. A `BEER_SEALED_CASE` product has exactly one active sealed package unit and allocations from main must be an integer multiple of that factor.
 
+Keep the beer product code and package definition while main stock or any room allocation is positive. A different size sold concurrently uses a separate product code. Loose cans stay in base units and do not prevent changing the package once both main and room balances reach zero. Catalog updates and inventory movements synchronize on the product row.
+
 ### 5.6 Room sessions and operations
 
 #### Why `billing_root_session_id` exists

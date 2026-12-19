@@ -1,4 +1,16 @@
-import { formatExact, formatMoney } from './format';
+import {
+  formatExact,
+  formatMoney,
+  fromCounterDateTimeInput,
+  toCounterDateTimeInput,
+} from './format';
+
+it('edits the same Vietnam wall time shown on the receipt across midnight', () => {
+  const utc = '2026-12-11T17:15:26.047Z';
+  expect(toCounterDateTimeInput(utc)).toBe('2026-12-12T00:15:26.047');
+  expect(fromCounterDateTimeInput('2026-12-12T00:15:26.047')).toBe(utc);
+  expect(fromCounterDateTimeInput('2026-12-12T00:15')).toBe('2026-12-11T17:15:00.000Z');
+});
 
 describe('exact server-number rendering', () => {
   it.each([

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -6,13 +6,14 @@ import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../../common/database/audit.service';
 import { CommandService } from '../../common/database/command.service';
 import { postgresErrorCode } from '../../common/database/database-errors';
+import { LockService } from '../../common/database/lock.service';
 import { OutboxService } from '../../common/database/outbox.service';
 import { DomainException } from '../../common/http/domain.exception';
 import { optionalBusinessDateRange, pageResult, requireCursor } from '../../common/http/query.dto';
 import { PrismaService } from '../../database/prisma.service';
 import {
   PaymentMethod,
-  Prisma,
+  type Prisma,
   RoomState,
   SessionStatus,
   ShiftStatus,
@@ -52,6 +53,7 @@ export class ShiftsService {
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly config: ConfigService,
+    private readonly locks: LockService,
   ) {}
   async current() {
     const value = await this.prisma.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
@@ -98,7 +100,7 @@ export class ShiftsService {
       responseStatus: 201,
       operation: async (tx, requestId) => {
         try {
-          await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(7520250813)`);
+          await this.locks.lockOpenShift(tx);
           if (await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } }))
             throw new ConflictException({ code: 'SHIFT_ALREADY_OPEN' });
           const now = new Date();
@@ -145,6 +147,7 @@ export class ShiftsService {
       request: { version, openingCashVnd },
       responseStatus: 200,
       operation: async (tx, requestId) => {
+        await this.locks.lockOpenShift(tx);
         const value = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
         if (!value) throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
         if (value.version !== version) this.stale();
@@ -171,9 +174,15 @@ export class ShiftsService {
   }
 
   async preview() {
-    const shift = await this.prisma.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
+    return this.prisma.$transaction((tx) => this.readPreview(tx), {
+      isolationLevel: 'RepeatableRead',
+    });
+  }
+
+  private async readPreview(tx: Prisma.TransactionClient) {
+    const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
     if (!shift) throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
-    const activeSessions = await this.prisma.roomSession.findMany({
+    const activeSessions = await tx.roomSession.findMany({
       where: { shiftId: shift.id, status: SessionStatus.ACTIVE },
       select: {
         id: true,
@@ -194,7 +203,7 @@ export class ShiftsService {
     const representedRoomIds = new Set(
       blockers.flatMap((blocker) => (blocker.roomId ? [blocker.roomId] : [])),
     );
-    const inUseRooms = await this.prisma.room.findMany({
+    const inUseRooms = await tx.room.findMany({
       where: { state: RoomState.IN_USE },
       select: { id: true },
       orderBy: { id: 'asc' },
@@ -208,32 +217,43 @@ export class ShiftsService {
           sessionId: null,
         })),
     );
-    const totals = await this.totals(this.prisma, shift.id);
+    const totals = await this.totals(tx, shift.id);
     return {
       shiftId: shift.id,
+      openingCashVnd: shift.openingCashVnd.toString(),
+      previewToken: this.previewToken(shift, totals, blockers.length > 0),
       ...totals,
       theoreticalCashVnd: (shift.openingCashVnd + BigInt(totals.cashRevenueVnd)).toString(),
       blockers,
     };
   }
 
-  close(principal: AuthenticatedPrincipal, key: string, actualCashVnd: string) {
+  close(
+    principal: AuthenticatedPrincipal,
+    key: string,
+    actualCashVnd: string,
+    previewToken?: string,
+  ) {
     return this.commands.execute({
       userId: principal.id,
       key,
-      request: { actualCashVnd },
+      request: { actualCashVnd, ...(previewToken === undefined ? {} : { previewToken }) },
       responseStatus: 200,
       operation: async (tx, requestId) => {
-        await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(7520250813)`);
+        await this.locks.lockOpenShift(tx);
         const shift = await tx.shift.findFirst({ where: { status: ShiftStatus.OPEN } });
         if (!shift) throw new ConflictException({ code: 'SHIFT_NOT_OPEN' });
         if (
-          await tx.roomSession.findFirst({
+          (await tx.roomSession.findFirst({
             where: { shiftId: shift.id, status: SessionStatus.ACTIVE },
-          })
+            select: { id: true },
+          })) ||
+          (await tx.room.findFirst({ where: { state: RoomState.IN_USE }, select: { id: true } }))
         )
           throw new ConflictException({ code: 'ACTIVE_SESSIONS_BLOCK_SHIFT_CLOSE' });
         const totals = await this.totals(tx, shift.id);
+        if (previewToken !== undefined && previewToken !== this.previewToken(shift, totals, false))
+          this.stale();
         const theoretical = shift.openingCashVnd + BigInt(totals.cashRevenueVnd);
         const actual = BigInt(actualCashVnd);
         const closed = await tx.shift.update({
@@ -267,6 +287,27 @@ export class ShiftsService {
         return result;
       },
     });
+  }
+
+  private previewToken(
+    shift: Shift,
+    totals: Awaited<ReturnType<ShiftsService['totals']>>,
+    blocked: boolean,
+  ) {
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          shift.id,
+          shift.version,
+          shift.openingCashVnd.toString(),
+          totals.cashInvoiceCount,
+          totals.cashRevenueVnd,
+          totals.transferInvoiceCount,
+          totals.transferRevenueVnd,
+          blocked,
+        ]),
+      )
+      .digest('hex');
   }
 
   private async totals(
